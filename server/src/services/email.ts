@@ -1,4 +1,4 @@
-import type strapiEmail from '@strapi/email/dist/server/src';
+import type strapiEmail from '@strapi/email/strapi-server';
 
 type StrapiEmailService = ReturnType<typeof strapiEmail.services.email>;
 
