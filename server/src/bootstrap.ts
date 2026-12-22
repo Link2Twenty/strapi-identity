@@ -1,3 +1,5 @@
+import { hasPrimaryEncryptionKey } from './utils/secret-crypto';
+
 import type { Plugin } from '@strapi/types';
 
 const defaultConfig = {
@@ -63,6 +65,12 @@ const defaultConfig = {
 };
 
 const bootstrap: Plugin.LoadedPlugin['bootstrap'] = async ({ strapi }) => {
+  if (!hasPrimaryEncryptionKey()) {
+    strapi.log.warn(
+      '[strapi-identity] admin.secrets.encryptionKey is not configured; falling back to HKDF key derivation from admin.auth.secret for TOTP secret encryption. Set ENCRYPTION_KEY for dedicated key separation.'
+    );
+  }
+
   const config = strapi.documents('plugin::strapi-identity.strapi-identity-config');
   const existingConfig = await config.count({});
 

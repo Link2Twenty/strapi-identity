@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import { Secret, TOTP } from 'otpauth';
 
 import { claimAttempt, claimTimeStep, isCodeShaped, withUserAttempt } from '../utils/attempts';
+import { decryptSecret, encryptSecret } from '../utils/secret-crypto';
 
 import type { AttemptResult } from '../utils/attempts';
 
@@ -101,12 +102,39 @@ const validateLiveToken = async (userId: string, token: string): Promise<boolean
   // Email OTP type does not use TOTP validation
   if (record.type === 'email') return false;
 
-  const step = matchTokenStep(token, record.secret);
+  let plaintextSecret: string;
+  let needsReencrypt: boolean;
+  try {
+    const decrypted = decryptSecret(record.secret);
+    plaintextSecret = decrypted.plaintext;
+    needsReencrypt = decrypted.needsReencrypt;
+  } catch (error) {
+    strapi.log.error('Failed to decrypt stored TOTP secret', error);
+    return false;
+  }
+
+  if (!plaintextSecret) return false;
+
+  const step = matchTokenStep(token, plaintextSecret);
 
   if (step === null) return false;
 
   // Accept each code once: a code that was already used (or an older one) is a replay
-  return claimTimeStep(record.id, step);
+  const claimed = await claimTimeStep(record.id, step);
+
+  // Lazily upgrade legacy plaintext (or fallback-encrypted) TOTP secrets once verified
+  if (claimed && needsReencrypt) {
+    try {
+      await tokenDocument.update({
+        documentId: record.documentId,
+        data: { secret: encryptSecret(plaintextSecret) } as Record<string, unknown>,
+      });
+    } catch (error) {
+      strapi.log.warn('Failed to re-encrypt legacy TOTP secret', error);
+    }
+  }
+
+  return claimed;
 };
 
 /**
@@ -122,7 +150,14 @@ export const validateTempToken = async (userId: string, token: string): Promise<
 
   if (!record) return false;
 
-  return validateToken(token, record.secret);
+  try {
+    const { plaintext } = decryptSecret(record.secret);
+    if (!plaintext) return false;
+    return validateToken(token, plaintext);
+  } catch (error) {
+    strapi.log.error('Failed to decrypt temporary TOTP secret', error);
+    return false;
+  }
 };
 
 /**
@@ -158,15 +193,16 @@ export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
   if (existingToken) throw new Error('MFA is already enabled for this user');
 
   const existing = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });
+  const encryptedSecret = encryptSecret(secret.base32);
 
   if (existing) {
     await tempDocument.update({
       documentId: existing.documentId,
-      data: { ...existing, secret: secret.base32 },
+      data: { secret: encryptedSecret } as Record<string, unknown>,
     });
   } else {
     await tempDocument.create({
-      data: { admin_user: { id: userId }, secret: secret.base32 },
+      data: { admin_user: { id: userId }, secret: encryptedSecret },
     });
   }
 
@@ -186,6 +222,10 @@ export const setupFullSecret = async (userId: string): Promise<string[]> => {
 
   if (!tempField) throw new Error('No MFA setup in progress');
 
+  const { plaintext } = decryptSecret(tempField.secret);
+  if (!plaintext) throw new Error('Temporary MFA secret is missing');
+  const encryptedSecret = encryptSecret(plaintext);
+
   const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
   // generate 8 recovery codes
@@ -199,7 +239,7 @@ export const setupFullSecret = async (userId: string): Promise<string[]> => {
       documentId: existing.documentId,
       data: {
         type: 'totp',
-        secret: tempField.secret,
+        secret: encryptedSecret,
         enabled: true,
         recovery_codes,
         // A fresh setup starts with a clean failure count
@@ -212,7 +252,7 @@ export const setupFullSecret = async (userId: string): Promise<string[]> => {
       data: {
         admin_user: { id: userId },
         type: 'totp',
-        secret: tempField.secret,
+        secret: encryptedSecret,
         enabled: true,
         recovery_codes,
       },
