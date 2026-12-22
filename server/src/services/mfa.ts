@@ -1,10 +1,43 @@
 import bcrypt from 'bcryptjs';
 import { Secret, TOTP } from 'otpauth';
 
-import { claimAttempt, claimTimeStep, isCodeShaped, withUserAttempt } from '../utils/attempts';
+import {
+  casRecoveryCodes,
+  claimAttempt,
+  claimEmailOtpConsumption,
+  claimTimeStep,
+  isCodeShaped,
+  withUserAttempt,
+} from '../utils/attempts';
+import { revokeUserMfaChallenges } from '../utils/mfa-challenge';
 import { decryptSecret, encryptSecret } from '../utils/secret-crypto';
 
 import type { AttemptResult } from '../utils/attempts';
+
+const TEMP_SECRET_TTL_MS = 10 * 60 * 1000;
+const TEMP_SECRET_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_EXPIRY_MINUTES = 10;
+const EMAIL_OTP_MAX_ATTEMPTS = 5;
+const EMAIL_OTP_COOLDOWN_MS = 60 * 1000;
+const EMAIL_OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
+const EMAIL_OTP_MAX_SENDS_PER_WINDOW = 5;
+const RECOVERY_CAS_MAX_RETRIES = 3;
+
+// Thrown when attempting to finalize MFA enrollment while an active MFA method is already enabled.
+export class MFAAlreadyEnabledError extends Error {
+  constructor() {
+    super('MFA is already enabled. Disable it first.');
+    this.name = 'MFAAlreadyEnabledError';
+  }
+}
+
+// Thrown when a user requests Email OTP codes faster than the allowed cooldown or window cap.
+export class EmailOTPCooldownError extends Error {
+  constructor() {
+    super('Please wait before requesting another verification code.');
+    this.name = 'EmailOTPCooldownError';
+  }
+}
 
 /**
  * hashes a recovery code
@@ -40,48 +73,44 @@ const matchTokenStep = (token: string, secret: string): number | null => {
 };
 
 /**
- * Validates a TOTP token against a secret
- * @param token TOTP token to validate
- * @param secret secret to validate against
- * @returns is the token valid
- */
-const validateToken = (token: string, secret: string): boolean => {
-  return matchTokenStep(token, secret) !== null;
-};
-
-/**
- * Checks if a provided recovery code is valid for a given user
+ * Checks if a provided recovery code is valid for a given user and atomically consumes it
+ * via compare-and-swap on recovery_version so concurrent requests cannot replay one code
+ * or clobber another code's removal.
  * @param userId id of the user to check against
  * @param code recovery code to validate
- * @returns {Promise<boolean>} is the recovery code valid
+ * @returns {Promise<boolean>} is the recovery code valid and atomically consumed
  */
 const checkRecoveryCode = async (userId: string, code: string): Promise<boolean> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
-  const record = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
-  if (!record || !Array.isArray(record.recovery_codes) || record.recovery_codes.length === 0)
-    return false;
+  for (let attempt = 0; attempt < RECOVERY_CAS_MAX_RETRIES; attempt++) {
+    const record = await tokenDocument.findFirst({
+      filters: { admin_user: { id: userId }, enabled: true },
+    });
 
-  const comparisonResults = await Promise.all(
-    record.recovery_codes.map((hash: string) => validateRecoveryCode(code, hash))
-  );
+    if (!record || !Array.isArray(record.recovery_codes) || record.recovery_codes.length === 0) {
+      return false;
+    }
 
-  const matchedIndex = comparisonResults.findIndex((result) => result);
+    const expectedVersion = Number(record.recovery_version ?? 0);
+    const comparisonResults = await Promise.all(
+      record.recovery_codes.map((hash: string) => validateRecoveryCode(code, hash))
+    );
 
-  if (matchedIndex === -1) return false;
+    const matchedIndex = comparisonResults.findIndex((result) => result);
 
-  // Remove the used recovery code from the database. Only send the changed field: spreading the
-  // whole record would write back stale values for the attempt counters.
-  await tokenDocument.update({
-    documentId: record.documentId,
-    data: {
-      recovery_codes: record.recovery_codes.filter(
-        (_: string, index: number) => index !== matchedIndex
-      ),
-    } as Record<string, unknown>,
-  });
+    if (matchedIndex === -1) return false;
 
-  return true;
+    const nextCodes = record.recovery_codes.filter(
+      (_: string, index: number) => index !== matchedIndex
+    );
+
+    // Atomic CAS: succeeds only if no concurrent request modified recovery_codes first
+    const swapped = await casRecoveryCodes(record.id, expectedVersion, nextCodes);
+    if (swapped) return true;
+  }
+
+  return false;
 };
 
 /**
@@ -138,25 +167,49 @@ const validateLiveToken = async (userId: string, token: string): Promise<boolean
 };
 
 /**
- * Validates a TOTP token against the temporary secret for a given user
+ * Validates a TOTP token against the temporary secret for a given user, enforcing TTL and
+ * atomic attempt limits, and returns the matched TOTP time-step so setupFullSecret can
+ * persist it in mfa-token.counter and block immediate replay of the enrollment code.
  * @param userId id of the user to validate against
  * @param token TOTP token to validate
- * @returns {Promise<boolean>} is the token valid
+ * @returns {Promise<number | null>} the matched time-step, or null if invalid/expired/exhausted
  */
-export const validateTempToken = async (userId: string, token: string): Promise<boolean> => {
+export const validateTempToken = async (
+  userId: string,
+  token: string
+): Promise<number | null> => {
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
 
   const record = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
-  if (!record) return false;
+  if (!record) return null;
+
+  // Reject expired temporary secrets and delete them
+  if (record.expires_at && new Date(record.expires_at as string).getTime() <= Date.now()) {
+    await tempDocument.delete({ documentId: record.documentId });
+    return null;
+  }
+
+  // Atomically bound guesses against an active temporary setup secret
+  const claimed = await claimAttempt(
+    'plugin::strapi-identity.mfa-temp',
+    record.id,
+    'attempts',
+    TEMP_SECRET_MAX_ATTEMPTS
+  );
+
+  if (!claimed) {
+    await tempDocument.delete({ documentId: record.documentId });
+    return null;
+  }
 
   try {
     const { plaintext } = decryptSecret(record.secret);
-    if (!plaintext) return false;
-    return validateToken(token, plaintext);
+    if (!plaintext) return null;
+    return matchTokenStep(token, plaintext);
   } catch (error) {
     strapi.log.error('Failed to decrypt temporary TOTP secret', error);
-    return false;
+    return null;
   }
 };
 
@@ -176,6 +229,24 @@ export const validateTokenOrRecoveryCode = async (
   return checkRecoveryCode(userId, code);
 };
 
+// Removes all pending TOTP temporary secrets and setup Email OTP rows for a user.
+const purgePendingEnrollmentState = async (userId: string): Promise<void> => {
+  const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
+  const otpDocument = strapi.documents('plugin::strapi-identity.email-otp');
+
+  const [temps, setupOtps] = await Promise.all([
+    tempDocument.findMany({ filters: { admin_user: { id: userId } } }),
+    otpDocument.findMany({ filters: { admin_user: { id: userId }, purpose: 'setup' } }),
+  ]);
+
+  for (const temp of temps) {
+    await tempDocument.delete({ documentId: temp.documentId });
+  }
+  for (const otp of setupOtps) {
+    await otpDocument.delete({ documentId: otp.documentId });
+  }
+};
+
 /**
  * Sets up a temporary secret for a user during MFA setup
  * @param userId id of the user to set up MFA for
@@ -190,19 +261,25 @@ export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
     filters: { admin_user: { id: userId }, enabled: true },
   });
 
-  if (existingToken) throw new Error('MFA is already enabled for this user');
+  if (existingToken) throw new MFAAlreadyEnabledError();
 
   const existing = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });
   const encryptedSecret = encryptSecret(secret.base32);
+  const expires_at = new Date(Date.now() + TEMP_SECRET_TTL_MS).toISOString();
 
   if (existing) {
     await tempDocument.update({
       documentId: existing.documentId,
-      data: { secret: encryptedSecret } as Record<string, unknown>,
+      data: { secret: encryptedSecret, expires_at, attempts: 0 } as Record<string, unknown>,
     });
   } else {
     await tempDocument.create({
-      data: { admin_user: { id: userId }, secret: encryptedSecret },
+      data: {
+        admin_user: { id: userId },
+        secret: encryptedSecret,
+        expires_at,
+        attempts: 0,
+      } as Record<string, unknown>,
     });
   }
 
@@ -210,11 +287,17 @@ export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
 };
 
 /**
- * Finalizes MFA setup by moving the temporary secret to the main token document and generating recovery codes
+ * Finalizes MFA setup by moving the temporary secret to the main token document and generating recovery codes.
+ * Rejects if an active MFA method already exists, records matchedStep in counter to prevent immediate
+ * replay of the enrollment code, and cleans up all pending enrollment state.
  * @param userId id of the user to finalize MFA setup for
+ * @param matchedStep the TOTP time-step matched during setup validation
  * @returns {Promise<string[]>} the generated recovery codes
  */
-export const setupFullSecret = async (userId: string): Promise<string[]> => {
+export const setupFullSecret = async (
+  userId: string,
+  matchedStep?: number | null
+): Promise<string[]> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
 
@@ -226,46 +309,53 @@ export const setupFullSecret = async (userId: string): Promise<string[]> => {
   if (!plaintext) throw new Error('Temporary MFA secret is missing');
   const encryptedSecret = encryptSecret(plaintext);
 
-  const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
-
-  // generate 8 recovery codes
+  // generate 8 recovery codes and hash them before entering the DB transaction
   const codes = Array.from({ length: 8 }).map(() => generateRecoveryCode(8));
-
-  // hash the recovery codes before storing them
   const recovery_codes = await Promise.all(codes.map((code) => hashRecoveryCode(code)));
+  const initialCounter =
+    typeof matchedStep === 'number' && Number.isFinite(matchedStep) ? String(matchedStep) : '0';
 
-  if (existing) {
-    await tokenDocument.update({
-      documentId: existing.documentId,
-      data: {
-        type: 'totp',
-        secret: encryptedSecret,
-        enabled: true,
-        recovery_codes,
-        // A fresh setup starts with a clean failure count
-        failed_attempts: 0,
-        locked_until: null,
-      } as Record<string, unknown>,
-    });
-  } else {
-    await tokenDocument.create({
-      data: {
-        admin_user: { id: userId },
-        type: 'totp',
-        secret: encryptedSecret,
-        enabled: true,
-        recovery_codes,
-      },
-    });
-  }
+  await strapi.db.transaction(async () => {
+    const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
-  await tempDocument.delete({ documentId: tempField.documentId });
+    if (existing?.enabled === true) {
+      throw new MFAAlreadyEnabledError();
+    }
+
+    if (existing) {
+      await tokenDocument.update({
+        documentId: existing.documentId,
+        data: {
+          type: 'totp',
+          secret: encryptedSecret,
+          enabled: true,
+          counter: initialCounter,
+          recovery_codes,
+          recovery_version: 0,
+          // A fresh setup starts with a clean failure count
+          failed_attempts: 0,
+          locked_until: null,
+        } as Record<string, unknown>,
+      });
+    } else {
+      await tokenDocument.create({
+        data: {
+          admin_user: { id: userId },
+          type: 'totp',
+          secret: encryptedSecret,
+          enabled: true,
+          counter: initialCounter,
+          recovery_codes,
+          recovery_version: 0,
+        } as Record<string, unknown>,
+      });
+    }
+
+    await purgePendingEnrollmentState(userId);
+  });
 
   return codes;
 };
-
-const EMAIL_OTP_EXPIRY_MINUTES = 10;
-const EMAIL_OTP_MAX_ATTEMPTS = 5;
 
 /**
  * Generates a secure numeric OTP of the specified length, using rejection sampling to avoid bias
@@ -288,29 +378,76 @@ const generateNumericOTP = (length: number): string => {
 };
 
 /**
- * Generates a 6-digit email OTP for a user, stores it hashed with expiry, and returns the plaintext code
+ * Generates a 6-digit email OTP for a user, stores it hashed with expiry, enforces optional
+ * per-user cooldown & resend window limits, and atomically replaces all prior OTP rows for (userId, purpose).
  * @param userId id of the user to generate an OTP for
  * @param purpose the purpose of the OTP: 'login', 'setup', or 'disable'
+ * @param options optional controls (enforceCooldown: true for user-initiated resend/setup/disable requests)
  * @returns {Promise<string>} the plaintext OTP
  */
 export const generateEmailOTP = async (
   userId: string,
-  purpose: 'login' | 'setup' | 'disable' = 'login'
+  purpose: 'login' | 'setup' | 'disable' = 'login',
+  options: { enforceCooldown?: boolean } = {}
 ): Promise<string> => {
   const otpDocument = strapi.documents('plugin::strapi-identity.email-otp');
 
   const otp = generateNumericOTP(6);
   const code_hash = await bcrypt.hash(otp, 10);
-  const expires_at = new Date(Date.now() + EMAIL_OTP_EXPIRY_MINUTES * 60 * 1000).toISOString();
+  const now = Date.now();
+  const expires_at = new Date(now + EMAIL_OTP_EXPIRY_MINUTES * 60 * 1000).toISOString();
 
-  // Delete any existing OTP for this user+purpose before creating a new one
-  const existing = await otpDocument.findFirst({
-    filters: { admin_user: { id: userId }, purpose },
-  });
-  if (existing) await otpDocument.delete({ documentId: existing.documentId });
+  await strapi.db.transaction(async () => {
+    const existingRows = await otpDocument.findMany({
+      filters: { admin_user: { id: userId }, purpose },
+    });
 
-  await otpDocument.create({
-    data: { admin_user: { id: userId }, code_hash, expires_at, purpose, attempts: 0 },
+    let latestSentAt = 0;
+    let latestWindowStart = 0;
+    let latestResendCount = 0;
+
+    for (const row of existingRows) {
+      const sentAt = Number(row.sent_at ?? 0);
+      if (sentAt >= latestSentAt) {
+        latestSentAt = sentAt;
+        latestWindowStart = Number(row.window_started_at ?? sentAt);
+        latestResendCount = Number(row.resend_count ?? 1);
+      }
+    }
+
+    const inActiveWindow =
+      latestWindowStart > 0 && now - latestWindowStart < EMAIL_OTP_SEND_WINDOW_MS;
+
+    if (options.enforceCooldown) {
+      if (latestSentAt > 0 && now - latestSentAt < EMAIL_OTP_COOLDOWN_MS) {
+        throw new EmailOTPCooldownError();
+      }
+      if (inActiveWindow && latestResendCount >= EMAIL_OTP_MAX_SENDS_PER_WINDOW) {
+        throw new EmailOTPCooldownError();
+      }
+    }
+
+    const nextWindowStart = inActiveWindow ? latestWindowStart : now;
+    const nextResendCount = inActiveWindow ? latestResendCount + 1 : 1;
+
+    // Delete all prior rows for this (userId, purpose) so concurrent calls cannot leave duplicate live OTPs
+    for (const row of existingRows) {
+      await otpDocument.delete({ documentId: row.documentId });
+    }
+
+    await otpDocument.create({
+      data: {
+        admin_user: { id: userId },
+        code_hash,
+        expires_at,
+        purpose,
+        attempts: 0,
+        consumed: false,
+        sent_at: String(now),
+        resend_count: nextResendCount,
+        window_started_at: String(nextWindowStart),
+      } as Record<string, unknown>,
+    });
   });
 
   return otp;
@@ -318,11 +455,12 @@ export const generateEmailOTP = async (
 
 /**
  * Validates an email OTP for a given user and purpose.
- * Claims an attempt atomically, rejects on expiry or too many attempts, removes the record on success.
+ * Claims an attempt atomically, rejects on expiry/consumption/exhausted attempts, and
+ * atomically marks the OTP consumed on success so concurrent requests cannot replay it.
  * @param userId id of the user to validate against
  * @param code plaintext OTP to validate
  * @param purpose the purpose of the OTP
- * @returns {Promise<boolean>} whether the code is valid
+ * @returns {Promise<boolean>} whether the code is valid and atomically consumed
  */
 export const validateEmailOTP = async (
   userId: string,
@@ -331,12 +469,14 @@ export const validateEmailOTP = async (
 ): Promise<boolean> => {
   const otpDocument = strapi.documents('plugin::strapi-identity.email-otp');
 
-  const record = await otpDocument.findFirst({ filters: { admin_user: { id: userId }, purpose } });
+  const record = await otpDocument.findFirst({
+    filters: { admin_user: { id: userId }, purpose },
+  });
 
-  if (!record) return false;
+  if (!record || record.consumed === true) return false;
 
   if (new Date(record.expires_at as string) < new Date()) {
-    await otpDocument.delete({ documentId: record.documentId });
+    await claimEmailOtpConsumption(record.id);
     return false;
   }
 
@@ -350,43 +490,64 @@ export const validateEmailOTP = async (
   );
 
   if (!claimed) {
-    await otpDocument.delete({ documentId: record.documentId });
+    // Mark consumed instead of deleting so cooldown/window tracking stays intact
+    await claimEmailOtpConsumption(record.id);
     return false;
   }
 
   const isValid = await bcrypt.compare(code, record.code_hash as string);
+  if (!isValid) return false;
 
-  if (isValid) await otpDocument.delete({ documentId: record.documentId });
-
-  return isValid;
+  // Atomically claim single-use consumption; only one concurrent request can receive true
+  return claimEmailOtpConsumption(record.id);
 };
 
 /**
- * Enables email OTP MFA for a user, creating or updating their mfa-token record
+ * Enables email OTP MFA for a user, creating or updating their mfa-token record.
+ * Rejects if an active MFA method already exists, clears stale recovery codes, and purges pending setup state.
  * @param userId id of the user to enable email MFA for
  */
 export const enableEmailMFA = async (userId: string): Promise<void> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
 
-  const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
+  await strapi.db.transaction(async () => {
+    const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
-  if (existing) {
-    await tokenDocument.update({
-      documentId: existing.documentId,
-      data: {
-        type: 'email',
-        enabled: true,
-        secret: '',
-        // A fresh setup starts with a clean failure count
-        failed_attempts: 0,
-        locked_until: null,
-      } as Record<string, unknown>,
-    });
-  } else {
-    await tokenDocument.create({
-      data: { admin_user: { id: userId }, type: 'email', enabled: true, secret: '' },
-    });
-  }
+    if (existing?.enabled === true) {
+      throw new MFAAlreadyEnabledError();
+    }
+
+    if (existing) {
+      await tokenDocument.update({
+        documentId: existing.documentId,
+        data: {
+          type: 'email',
+          enabled: true,
+          secret: '',
+          counter: '0',
+          recovery_codes: [],
+          recovery_version: 0,
+          // A fresh setup starts with a clean failure count
+          failed_attempts: 0,
+          locked_until: null,
+        } as Record<string, unknown>,
+      });
+    } else {
+      await tokenDocument.create({
+        data: {
+          admin_user: { id: userId },
+          type: 'email',
+          enabled: true,
+          secret: '',
+          counter: '0',
+          recovery_codes: [],
+          recovery_version: 0,
+        } as Record<string, unknown>,
+      });
+    }
+
+    await purgePendingEnrollmentState(userId);
+  });
 };
 
 /**
@@ -485,11 +646,15 @@ export const disableSecret = async (userId: string, code: unknown): Promise<void
     data: {
       enabled: false,
       secret: '',
+      counter: '0',
       recovery_codes: [],
+      recovery_version: 0,
       failed_attempts: 0,
       locked_until: null,
     } as Record<string, unknown>,
   });
+
+  await revokeUserMfaChallenges(userId);
 };
 
 /**
@@ -499,11 +664,11 @@ export const disableSecret = async (userId: string, code: unknown): Promise<void
 export const disableTempSecret = async (userId: string): Promise<void> => {
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
 
-  const record = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });
+  const records = await tempDocument.findMany({ filters: { admin_user: { id: userId } } });
 
-  if (!record) throw new Error('No MFA setup in progress');
-
-  await tempDocument.delete({ documentId: record.documentId });
+  for (const record of records) {
+    await tempDocument.delete({ documentId: record.documentId });
+  }
 };
 
 /**

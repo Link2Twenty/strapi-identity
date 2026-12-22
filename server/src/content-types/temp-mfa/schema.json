@@ -27,6 +27,15 @@
       "type": "string",
       "required": false,
       "private": true
+    },
+    "expires_at": {
+      "type": "string",
+      "required": false
+    },
+    "attempts": {
+      "type": "integer",
+      "default": 0,
+      "private": true
     }
   }
 }

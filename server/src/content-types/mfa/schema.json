@@ -48,6 +48,11 @@
       "type": "json",
       "private": true
     },
+    "recovery_version": {
+      "type": "integer",
+      "default": 0,
+      "private": true
+    },
     "failed_attempts": {
       "type": "integer",
       "default": 0,
