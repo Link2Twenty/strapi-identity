@@ -17,7 +17,7 @@
     "config": {
       "auth": false,
       "policies": ["has-mfa"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -27,7 +27,8 @@
     "info": { "apiName": "enable", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
       "auth": { "strategies": ["admin"] },
-      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -37,7 +38,8 @@
     "info": { "apiName": "setup", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
       "auth": { "strategies": ["admin"] },
-      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -48,7 +50,7 @@
     "config": {
       "auth": { "strategies": ["admin"] },
       "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -73,7 +75,7 @@
     "config": {
       "auth": false,
       "policies": ["has-mfa"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   },
   {
@@ -84,7 +86,7 @@
     "config": {
       "auth": { "strategies": ["admin"] },
       "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   },
   {
@@ -94,7 +96,8 @@
     "info": { "apiName": "setupEmail", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
       "auth": { "strategies": ["admin"] },
-      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -109,7 +112,7 @@
     "config": {
       "auth": { "strategies": ["admin"] },
       "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   }
 ]
