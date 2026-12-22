@@ -25,8 +25,10 @@
     "handler": "config.getConfig",
     "info": { "apiName": "getConfig", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
       "policies": [
         "admin::isAuthenticatedAdmin",
+        "is-interactive-admin",
         {
           "name": "admin::hasPermissions",
           "config": { "actions": ["plugin::strapi-identity.settings.read"] }
@@ -40,8 +42,10 @@
     "handler": "config.updateConfig",
     "info": { "apiName": "updateConfig", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
       "policies": [
         "admin::isAuthenticatedAdmin",
+        "is-interactive-admin",
         {
           "name": "admin::hasPermissions",
           "config": { "actions": ["plugin::strapi-identity.settings.update"] }
