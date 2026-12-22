@@ -1,7 +1,8 @@
-import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { TOTP } from 'otpauth';
 
 import { isCodeShaped } from '../utils/attempts';
+import { clearMfaCookie, MFA_COOKIE_NAME, verifyMfaCookie } from '../utils/mfa-cookie';
 
 // Types
 import type { Plugin } from '@strapi/types';
@@ -98,32 +99,75 @@ const buildCookieOptionsWithExpiry = (
   return { ...base, expires: chosen, maxAge: Math.max(0, chosen.getTime() - now) };
 };
 
+// Resolves the current sessionId from Strapi's admin auth strategy (or bearer JWT fallback),
+// marks that session as MFA-verified, and revokes all other sessions for the user so
+// pre-existing unverified sessions cannot linger after MFA enrollment.
+const finalizeEnrollmentSession = async (
+  ctx: {
+    state?: { session?: { id?: unknown } };
+    request?: { headers?: { authorization?: string } };
+  },
+  userId: string
+): Promise<void> => {
+  const configService = strapi.service('plugin::strapi-identity.config');
+
+  let currentSessionId =
+    typeof ctx.state?.session?.id === 'string' && ctx.state.session.id
+      ? ctx.state.session.id
+      : undefined;
+
+  if (!currentSessionId) {
+    const authHeader = ctx.request?.headers?.authorization;
+    if (typeof authHeader === 'string') {
+      const parts = authHeader.trim().split(/\s+/);
+      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer') {
+        const resolved = await configService.resolveAdminBearerToken(parts[1]);
+        currentSessionId = resolved?.sessionId;
+      }
+    }
+  }
+
+  if (currentSessionId) {
+    const marked = await configService.markSessionMfaVerified(userId, currentSessionId);
+    if (marked) {
+      await configService.revokeOtherAdminSessions(userId, currentSessionId);
+      return;
+    }
+  }
+
+  // Fail closed: if we could not identify/mark the current session, revoke all sessions so
+  // the user must establish a fresh MFA-verified session.
+  await configService.revokeOtherAdminSessions(userId);
+};
+
 const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => ({
   async verifyInfo(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
-    const token = ctx.cookies.get('strapi_admin_mfa');
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
 
-    try {
-      const payload = jwt.verify(token, secret) as { mfaType?: string };
-
-      ctx.status = 200;
-      ctx.body = { data: { mfaType: payload.mfaType || null }, error: null };
-    } catch {
+    if (!payload) {
       ctx.status = 401;
       ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
     }
+
+    ctx.status = 200;
+    ctx.body = { data: { mfaType: payload.mfaType || null }, error: null };
   },
   async verify(ctx) {
     const sessionManager = strapi.sessionManager;
     const secret = strapi.config.get<string>('admin.auth.secret');
 
-    // Get the MFA token from the cookie and verify it
-    const token = ctx.cookies.get('strapi_admin_mfa');
-    const payload = jwt.verify(token, secret) as {
-      userId: string;
-      deviceId: string;
-      rememberMe?: boolean;
-    };
+    // Get the MFA token from the cookie and strictly verify signature, expiry, and type === 'mfa'
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
+
+    if (!payload) {
+      ctx.status = 401;
+      ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
+    }
 
     // Get the code from the request body and validate it against the user's active secret and recovery codes
     const body: { code?: unknown } = ctx.request.body || {};
@@ -146,14 +190,16 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
+      const deviceId = payload.deviceId || crypto.randomUUID();
       const { token: refreshToken, absoluteExpiresAt } = await sessionManager(
         'admin'
-      ).generateRefreshToken(payload.userId, payload.deviceId, {
+      ).generateRefreshToken(payload.userId, deviceId, {
         type: payload.rememberMe ? 'refresh' : 'session',
+        metadata: {
+          mfaVerified: true,
+          mfaVerifiedAt: new Date().toISOString(),
+        },
       });
-
-      const secure: boolean =
-        strapi.config.get('admin.auth.cookie.secure') ?? process.env.NODE_ENV === 'production';
 
       ctx.cookies.set(
         'strapi_admin_refresh',
@@ -161,14 +207,14 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         buildCookieOptionsWithExpiry(
           payload.rememberMe ? 'refresh' : 'session',
           absoluteExpiresAt,
-          secure
+          ctx.request?.secure
         )
       );
 
       const accessResult = await sessionManager('admin').generateAccessToken(refreshToken);
       const { token: accessToken } = accessResult as { token: string };
 
-      ctx.cookies.set('strapi_admin_mfa', null, { expires: new Date(0) });
+      clearMfaCookie(ctx);
 
       ctx.status = 200;
       ctx.body = {
@@ -233,6 +279,7 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       }
 
       const codes = await secretService.setupFullSecret(user.id);
+      await finalizeEnrollmentSession(ctx, String(user.id));
 
       ctx.status = 200;
       ctx.body = { data: { recoveryCodes: codes }, error: null };
@@ -341,6 +388,7 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       }
 
       await secretService.enableEmailMFA(user.id);
+      await finalizeEnrollmentSession(ctx, String(user.id));
 
       ctx.status = 200;
       ctx.body = { data: { message: 'Email OTP enabled' }, error: null };
@@ -376,14 +424,16 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
   },
   async resendVerifyOTP(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
-    const token = ctx.cookies.get('strapi_admin_mfa');
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
+
+    if (!payload) {
+      ctx.status = 401;
+      ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
+    }
 
     try {
-      const payload = jwt.verify(token, secret) as {
-        userId: string;
-        mfaType?: string;
-      };
-
       if (payload.mfaType !== 'email') {
         ctx.status = 400;
         ctx.body = { data: null, error: 'Resend is only available for email OTP' };

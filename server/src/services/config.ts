@@ -183,17 +183,117 @@ const disableMFAForAllUsers = async () => {
   }
 };
 
+export type AdminBearerAuth = {
+  userId: string;
+  strategy: 'admin' | 'admin-token';
+  sessionId?: string;
+};
+
+// Resolves a bearer credential against both interactive admin session JWTs and Strapi 5
+// Admin API Tokens so mandatory MFA enforcement applies regardless of auth strategy.
+export const resolveAdminBearerToken = async (
+  token: string
+): Promise<AdminBearerAuth | undefined> => {
+  const sessionManager = strapi.sessionManager;
+  if (sessionManager) {
+    const { isValid, payload } = sessionManager('admin').validateAccessToken(token);
+    if (isValid && payload?.userId) {
+      return {
+        userId: String(payload.userId),
+        strategy: 'admin',
+        sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : undefined,
+      };
+    }
+  }
+
+  const apiTokenService = strapi.service('admin::api-token-admin') as
+    | {
+        hash?: (accessKey: string) => string;
+        getByAccessKey?: (accessKeyHash: string) => Promise<{
+          kind?: string | null;
+          expiresAt?: string | number | Date | null;
+          adminUserOwner?: number | string | { id?: number | string } | null;
+        } | null>;
+      }
+    | undefined;
+
+  if (
+    !apiTokenService ||
+    typeof apiTokenService.hash !== 'function' ||
+    typeof apiTokenService.getByAccessKey !== 'function'
+  ) {
+    return undefined;
+  }
+
+  try {
+    const apiToken = await apiTokenService.getByAccessKey(apiTokenService.hash(token));
+    if (!apiToken || apiToken.kind !== 'admin') return undefined;
+
+    if (apiToken.expiresAt !== null && apiToken.expiresAt !== undefined) {
+      if (new Date(apiToken.expiresAt) < new Date()) return undefined;
+    }
+
+    const owner = apiToken.adminUserOwner;
+    const ownerId =
+      owner !== null && owner !== undefined
+        ? typeof owner === 'object'
+          ? owner.id
+          : owner
+        : undefined;
+
+    if (ownerId === undefined || ownerId === null) return undefined;
+
+    const user = await strapi.db.query('admin::user').findOne({
+      where: { id: ownerId },
+      select: ['id', 'isActive', 'blocked'],
+    });
+
+    if (!user || user.isActive !== true || user.blocked === true) return undefined;
+
+    return { userId: String(user.id), strategy: 'admin-token' };
+  } catch {
+    return undefined;
+  }
+};
+
 /**
- * Returns the admin user ID from a bearer access token, using the same check Strapi's admin
- * auth strategy uses (signature, expiry and `type: 'access'`). Any token Strapi would reject
- * returns undefined, so enforcement only ever judges the user Strapi will authenticate.
+ * Returns the admin user ID from a bearer access token or Admin API token, using the same checks
+ * Strapi's admin auth strategies use. Any token Strapi would reject returns undefined, so
+ * enforcement only ever judges the user Strapi will authenticate.
  * @param token the bearer token from the Authorization header
  * @returns the user ID, or undefined if Strapi would not accept the token
  */
-export const getAdminUserIdFromAccessToken = (token: string) => {
-  const { isValid, payload } = strapi.sessionManager('admin').validateAccessToken(token);
+export const getAdminUserIdFromAccessToken = async (token: string) => {
+  const resolved = await resolveAdminBearerToken(token);
 
-  return isValid && payload?.userId ? String(payload.userId) : undefined;
+  return resolved?.userId;
+};
+
+// Resolves the admin userId and sessionId from the admin panel's access cookie.
+// Used only for HTML navigation routing; expiry is ignored so expired cookies let the
+// admin panel perform its normal refresh flow instead of misrouting enrolled users.
+export const resolveAdminCookie = (
+  token: string
+): { userId: string; sessionId?: string } | undefined => {
+  const secret = strapi.config.get<string>('admin.auth.secret');
+
+  try {
+    const decoded = jwt.verify(token, secret, { ignoreExpiration: true }) as {
+      userId?: string;
+      sessionId?: string;
+      type?: string;
+    };
+
+    // Only access tokens: the MFA pending token and other tokens signed with this secret don't count
+    if (decoded.type !== 'access' || !decoded.userId) return undefined;
+
+    return {
+      userId: String(decoded.userId),
+      sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : undefined,
+    };
+  } catch {
+    return undefined;
+  }
 };
 
 /**
@@ -204,20 +304,152 @@ export const getAdminUserIdFromAccessToken = (token: string) => {
  * @returns the user ID, or undefined if the cookie is not an admin access token
  */
 export const getAdminUserIdFromCookie = (token: string) => {
-  const secret = strapi.config.get<string>('admin.auth.secret');
+  return resolveAdminCookie(token)?.userId;
+};
+
+const parseSessionMetadata = (raw: unknown): Record<string, unknown> => {
+  if (!raw) return {};
+
+  if (typeof raw === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
+  }
+
+  return typeof raw === 'object' && !Array.isArray(raw)
+    ? { ...(raw as Record<string, unknown>) }
+    : {};
+};
+
+export type SessionMfaState = 'verified' | 'unverified' | 'missing';
+
+// Checks whether a specific admin::session row exists, belongs to userId, is unexpired,
+// and carries the server-side mfaVerified marker (preserved by Strapi across rotations).
+export const getAdminSessionMfaState = async (
+  userId: string,
+  sessionId: string | undefined
+): Promise<SessionMfaState> => {
+  if (!sessionId) return 'unverified';
 
   try {
-    const decoded = jwt.verify(token, secret, { ignoreExpiration: true }) as {
-      userId?: string;
-      type?: string;
-    };
+    const session = (await strapi.db.query('admin::session').findOne({
+      where: { sessionId, origin: 'admin' },
+      select: ['userId', 'origin', 'status', 'expiresAt', 'absoluteExpiresAt', 'metadata'],
+    })) as {
+      userId?: string | number;
+      expiresAt?: string | Date | null;
+      absoluteExpiresAt?: string | Date | null;
+      metadata?: unknown;
+    } | null;
 
-    // Only access tokens: the MFA pending token and other tokens signed with this secret don't count
-    if (decoded.type !== 'access' || !decoded.userId) return undefined;
+    if (!session) return 'missing';
+    if (session.userId !== undefined && String(session.userId) !== String(userId)) {
+      return 'unverified';
+    }
 
-    return String(decoded.userId);
+    const now = Date.now();
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= now) return 'missing';
+    if (session.absoluteExpiresAt && new Date(session.absoluteExpiresAt).getTime() <= now) {
+      return 'missing';
+    }
+
+    const metadata = parseSessionMetadata(session.metadata);
+    return metadata.mfaVerified === true ? 'verified' : 'unverified';
   } catch {
-    return undefined;
+    return 'unverified';
+  }
+};
+
+// Returns true only when the given admin session has completed MFA verification.
+export const isSessionMfaVerified = async (
+  userId: string,
+  sessionId: string | undefined
+): Promise<boolean> => {
+  return (await getAdminSessionMfaState(userId, sessionId)) === 'verified';
+};
+
+// Stamps mfaVerified onto an active admin session after in-session MFA enrollment so the
+// newly enrolled user can continue using their current verified session without logging out.
+export const markSessionMfaVerified = async (
+  userId: string,
+  sessionId: string | undefined
+): Promise<boolean> => {
+  if (!sessionId) return false;
+
+  const sessionQuery = strapi.db.query('admin::session');
+  const session = (await sessionQuery.findOne({
+    where: { sessionId, origin: 'admin' },
+    select: ['userId', 'metadata'],
+  })) as { userId?: string | number; metadata?: unknown } | null;
+
+  if (!session || String(session.userId) !== String(userId)) return false;
+
+  const existingMetadata = parseSessionMetadata(session.metadata);
+  await sessionQuery.update({
+    where: { sessionId },
+    data: {
+      metadata: {
+        ...existingMetadata,
+        mfaVerified: true,
+        mfaVerifiedAt: new Date().toISOString(),
+      },
+    },
+  });
+
+  return true;
+};
+
+// Revokes all other admin sessions for a user (or all sessions if keepSessionId is omitted)
+// so pre-existing unverified sessions cannot linger after MFA enrollment.
+export const revokeOtherAdminSessions = async (
+  userId: string,
+  keepSessionId?: string
+): Promise<void> => {
+  const uid = String(userId);
+  const adminSessions = strapi.sessionManager?.('admin') as
+    | {
+        listSessions?: (id: string) => Promise<Array<{ sessionId: string }>>;
+        revokeSessionById?: (id: string, sid: string) => Promise<boolean>;
+        invalidateRefreshToken?: (id: string) => Promise<void>;
+      }
+    | undefined;
+
+  if (!keepSessionId) {
+    if (typeof adminSessions?.invalidateRefreshToken === 'function') {
+      await adminSessions.invalidateRefreshToken(uid);
+    }
+    return;
+  }
+
+  if (
+    typeof adminSessions?.listSessions === 'function' &&
+    typeof adminSessions?.revokeSessionById === 'function'
+  ) {
+    const activeSessions = await adminSessions.listSessions(uid);
+    await Promise.all(
+      activeSessions
+        .filter((session) => session.sessionId !== keepSessionId)
+        .map((session) => adminSessions.revokeSessionById!(uid, session.sessionId))
+    );
+  }
+
+  // Also purge any rotated sibling session rows so previously issued access tokens cannot pass isSessionActive
+  const sessionQuery = strapi.db.query('admin::session') as {
+    deleteMany?: (params: unknown) => Promise<unknown>;
+  };
+  if (typeof sessionQuery.deleteMany === 'function') {
+    await sessionQuery.deleteMany({
+      where: {
+        userId: uid,
+        origin: 'admin',
+        sessionId: { $ne: keepSessionId },
+      },
+    });
   }
 };
 
