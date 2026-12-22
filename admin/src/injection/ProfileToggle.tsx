@@ -144,9 +144,22 @@ const ProfileToggle = () => {
 
   /**
    * Handle closing of the MFA setup modal, resetting all related state to initial values
+   * and deleting any abandoned temporary TOTP secret on the server.
    */
   const handleClose = () => {
-    if (!passcodes) setEnabled(null);
+    if (!passcodes) {
+      setEnabled(null);
+      if (secret || uri) {
+        const token = getToken();
+        if (token) {
+          void fetch('/strapi-identity/enable', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+            body: JSON.stringify({ enable: false }),
+          }).catch(() => {});
+        }
+      }
+    }
 
     setModalOpen(false);
     setUri(null);

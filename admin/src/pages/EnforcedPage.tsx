@@ -152,11 +152,23 @@ const EnforcedPage = () => {
     }
   };
 
-  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown)
+  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown),
+  // otherwise delete any abandoned temporary TOTP secret on the server.
   const handleCloseTOTP = () => {
     if (passcodes) {
       window.location.replace(adminPath);
       return;
+    }
+
+    if (secret || uri) {
+      const token = getToken();
+      if (token) {
+        void fetch('/strapi-identity/enable', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ enable: false }),
+        }).catch(() => {});
+      }
     }
 
     setTotpModalOpen(false);
