@@ -69,6 +69,17 @@ export class InvalidConfigError extends Error {
   }
 }
 
+// eslint-disable-next-line no-control-regex
+const HEADER_CONTROL_CHARS_RE = /[\r\n\x00-\x1F\x7F]/;
+const SINGLE_EMAIL_RE = /^[^\s@<>,"]+@[^\s@<>,"]+\.[^\s@<>,"]+$/;
+const HEADER_SAFE_FIELDS = new Set<keyof typeof defaultConfig>([
+  'from_email',
+  'from_name',
+  'response_email',
+  'subject',
+]);
+const EMAIL_FIELDS = new Set<keyof typeof defaultConfig>(['from_email', 'response_email']);
+
 /**
  * Keeps only known config fields from untrusted input and checks each one has the same type as its default
  * @param input the raw request body
@@ -90,6 +101,15 @@ export const sanitizeConfig = (input: unknown): Partial<typeof defaultConfig> =>
 
     if (typeof value !== typeof defaultConfig[key]) {
       throw new InvalidConfigError(`"${key}" must be a ${typeof defaultConfig[key]}`);
+    }
+
+    if (typeof value === 'string') {
+      if (HEADER_SAFE_FIELDS.has(key) && HEADER_CONTROL_CHARS_RE.test(value)) {
+        throw new InvalidConfigError(`"${key}" must not contain control or newline characters`);
+      }
+      if (EMAIL_FIELDS.has(key) && value.trim() !== '' && !SINGLE_EMAIL_RE.test(value.trim())) {
+        throw new InvalidConfigError(`"${key}" must be a valid email address`);
+      }
     }
 
     data[key] = value;
