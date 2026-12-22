@@ -346,9 +346,19 @@ describe('Strapi Identity Integration Security Tests (Real Strapi Instance)', ()
     const authorToken = authorLogin.json.data.token;
     assert.ok(authorToken);
 
-    // Blocked on general admin routes and /strapi-identity/config until enrolled
+    // Blocked on general admin routes, PUT /admin/users/me (#1), static-extension API paths (#5), and /strapi-identity/config until enrolled
     const authorBlocked = await requestJson('/admin/users/me/permissions', { token: authorToken });
     assert.equal(authorBlocked.res.status, 403);
+    const authorPutMe = await requestJson('/admin/users/me', {
+      method: 'PUT',
+      token: authorToken,
+      body: { email: 'attacker@evil.test', firstname: 'Restricted', lastname: 'Author' },
+    });
+    assert.equal(authorPutMe.res.status, 403);
+    const authorMapApi = await requestJson('/content-manager/collection-types/api::map.map', {
+      token: authorToken,
+    });
+    assert.equal(authorMapApi.res.status, 403);
     const authorConfig = await requestJson('/strapi-identity/config', { token: authorToken });
     assert.equal(authorConfig.res.status, 403);
 
@@ -371,14 +381,41 @@ describe('Strapi Identity Integration Security Tests (Real Strapi Instance)', ()
       body: { enable: true },
     });
     assert.equal(authorEnable.res.status, 200);
+    const authorEnrollmentCode = new TOTP({
+      secret: Secret.fromBase32(authorEnable.json.data.secret),
+    }).generate();
     const authorSetup = await requestJson('/strapi-identity/setup', {
       method: 'POST',
       token: authorToken,
-      body: {
-        code: new TOTP({ secret: Secret.fromBase32(authorEnable.json.data.secret) }).generate(),
-      },
+      body: { code: authorEnrollmentCode },
     });
     assert.equal(authorSetup.res.status, 200);
+    const authorRecoveryCodes = authorSetup.json.data.recoveryCodes;
+
+    // #7: Immediate replay of enrollment TOTP code against /disable must be rejected (400)
+    const replayDisable = await requestJson('/strapi-identity/disable', {
+      method: 'POST',
+      token: authorToken,
+      body: { code: authorEnrollmentCode },
+    });
+    assert.equal(replayDisable.res.status, 400);
+
+    // #7: Abandoned mfa-temp row must not overwrite active MFA via POST /setup
+    const abandonedSecret = new Secret({ size: 20 });
+    await strapiInstance.documents('plugin::strapi-identity.mfa-temp').create({
+      data: {
+        admin_user: { id: authorLogin.json.data.user.id },
+        secret: strapiInstance.service('admin::encryption').encrypt(abandonedSecret.base32),
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        attempts: 0,
+      },
+    });
+    const overwriteAttempt = await requestJson('/strapi-identity/setup', {
+      method: 'POST',
+      token: authorToken,
+      body: { code: new TOTP({ secret: abandonedSecret }).generate() },
+    });
+    assert.equal(overwriteAttempt.res.status, 400);
 
     const authorPermsAfter = await requestJson('/admin/users/me/permissions', {
       token: authorToken,
@@ -388,5 +425,127 @@ describe('Strapi Identity Integration Security Tests (Real Strapi Instance)', ()
     // Still forbidden from reading full plugin config (lacks settings.read)
     const authorConfigAfter = await requestJson('/strapi-identity/config', { token: authorToken });
     assert.equal(authorConfigAfter.res.status, 403);
+
+    // #5: Unnormalized POST /ADMIN/access-token/ for unverified enrolled session is blocked (403)
+    const normMint = await strapiInstance
+      .sessionManager('admin')
+      .generateRefreshToken(superUserId, 'bypass-norm-dev', { type: 'session' });
+    const normRefreshRes = await requestJson('/ADMIN/access-token/', {
+      method: 'POST',
+      cookie: `strapi_admin_refresh=${normMint.token}`,
+    });
+    assert.equal(normRefreshRes.res.status, 403);
+
+    // #6: Replaying an already-consumed strapi_admin_mfa cookie returns 401/403 (single-use challenge)
+    const replayChallenge = await requestJson('/strapi-identity/verify', {
+      method: 'POST',
+      cookie: `strapi_admin_mfa=${loginMfaCookie}`,
+      body: { code: recoveryCodes[2] },
+    });
+    assert.ok(
+      replayChallenge.res.status === 401 || replayChallenge.res.status === 403,
+      `Expected consumed MFA cookie to be rejected, got ${replayChallenge.res.status}`
+    );
+
+    // #4: Atomic recovery code CAS & Email OTP consumption on real SQLite under concurrent replay
+    const secretService = strapiInstance.service('plugin::strapi-identity.secret');
+    const authorId = String(authorLogin.json.data.user.id);
+    const concurrentRecovery = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        secretService.validateTokenOrRecoveryCode(authorId, authorRecoveryCodes[0])
+      )
+    );
+    assert.equal(concurrentRecovery.filter(Boolean).length, 1);
+
+    const liveOtp = await secretService.generateEmailOTP(authorId, 'login');
+    const concurrentOtp = await Promise.all(
+      Array.from({ length: 4 }, () => secretService.validateEmailOTP(authorId, liveOtp, 'login'))
+    );
+    assert.equal(concurrentOtp.filter(Boolean).length, 1);
+
+    // #6: Deactivating a user while their MFA cookie is in flight blocks verify() with 403
+    const authorLogin2 = await requestJson('/admin/login', {
+      method: 'POST',
+      body: { email: 'author@example.com', password: 'Password123!' },
+    });
+    const inFlightMfaCookie = extractCookie(authorLogin2.res, 'strapi_admin_mfa');
+    assert.ok(inFlightMfaCookie);
+    await strapiInstance.db.query('admin::user').update({
+      where: { id: Number(authorId) },
+      data: { isActive: false },
+    });
+    const inactiveVerifyRes = await requestJson('/strapi-identity/verify', {
+      method: 'POST',
+      cookie: `strapi_admin_mfa=${inFlightMfaCookie}`,
+      body: { code: authorRecoveryCodes[1] },
+    });
+    assert.equal(inactiveVerifyRes.res.status, 403);
+
+    // Re-activate author to test admin reset session revocation (#3)
+    await strapiInstance.db.query('admin::user').update({
+      where: { id: Number(authorId) },
+      data: { isActive: true },
+    });
+    assert.equal((await requestJson('/admin/users/me', { token: authorToken })).res.status, 200);
+
+    // #3: Super Admin cannot self-reset, but CAN reset Author (purging MFA & revoking Author's sessions)
+    const superVerifiedToken = resetVerifyRes.json.data.token;
+    const selfResetRes = await requestJson(`/strapi-identity/admin/user/${superUserId}`, {
+      method: 'DELETE',
+      token: superVerifiedToken,
+    });
+    assert.equal(selfResetRes.res.status, 403);
+
+    const adminResetRes = await requestJson(`/strapi-identity/admin/user/${authorId}`, {
+      method: 'DELETE',
+      token: superVerifiedToken,
+    });
+    assert.equal(adminResetRes.res.status, 200);
+    const authorAfterReset = await requestJson('/admin/users/me', { token: authorToken });
+    assert.equal(authorAfterReset.res.status, 401);
+
+    // #2: Plugin-owned rate limiter cannot be bypassed via rotating body.email, and Email OTP enforces cooldown
+    const rlUser = await userService.create({
+      firstname: 'Rate',
+      lastname: 'Limited',
+      email: 'ratelimited@example.com',
+      password: 'Password123!',
+      isActive: true,
+      roles: [authorRole.id],
+    });
+    const rlLogin = await requestJson('/admin/login', {
+      method: 'POST',
+      body: { email: 'ratelimited@example.com', password: 'Password123!' },
+    });
+    const rlToken = rlLogin.json.data.token;
+
+    const email1 = await requestJson('/strapi-identity/enable-email', {
+      method: 'POST',
+      token: rlToken,
+      body: { email: 'bypass-1@evil.test' },
+    });
+    assert.equal(email1.res.status, 200);
+    const email2 = await requestJson('/strapi-identity/enable-email', {
+      method: 'POST',
+      token: rlToken,
+      body: { email: 'bypass-2@evil.test' },
+    });
+    assert.equal(email2.res.status, 429);
+
+    // /enable has max: 10 per 5m — 11th request must return 429 even with distinct body.email each time
+    let hit429 = false;
+    for (let i = 1; i <= 11; i++) {
+      const r = await requestJson('/strapi-identity/enable', {
+        method: 'POST',
+        token: rlToken,
+        body: { enable: true, email: `distinct-${i}@evil.test` },
+      });
+      if (r.res.status === 429) {
+        hit429 = true;
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'Expected plugin rate limiter to return 429 despite rotating body.email');
+    assert.ok(rlUser.id);
   });
 });

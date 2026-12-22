@@ -51,6 +51,8 @@ const createMockStrapi = ({
   mfaConfig = { enabled: true, enforce: true, email_enabled: true, issuer: 'Strapi' },
   enrolledUsers = new Map(),
   tempSecrets = new Map(),
+  emailOtps = new Map(),
+  challenges = new Map(),
   adminUsers = new Map(),
   apiTokens = new Map(),
   sessions = new Map(),
@@ -65,7 +67,20 @@ const createMockStrapi = ({
   const invalidatedUsers = [];
   const sentEmails = [];
   const generatedSessions = [];
-  const claimedSteps = new Map();
+  let nextRowId = 1000;
+
+  const findRecordById = (table, id) => {
+    if (table === 'plugin::strapi-identity.mfa-token') {
+      return [...enrolledUsers.values()].find((r) => String(r.id) === String(id)) ?? null;
+    }
+    if (table === 'plugin::strapi-identity.mfa-temp') {
+      return [...tempSecrets.values()].find((r) => String(r.id) === String(id)) ?? null;
+    }
+    if (table === 'plugin::strapi-identity.email-otp') {
+      return [...emailOtps.values()].find((r) => String(r.id) === String(id)) ?? null;
+    }
+    return null;
+  };
 
   const configValues = {
     'admin.auth.secret': SECRET,
@@ -224,7 +239,7 @@ const createMockStrapi = ({
       }
       if (uid === 'plugin::strapi-identity.mfa-token') {
         return {
-          findFirst: async ({ filters }) => {
+          findFirst: async ({ filters } = {}) => {
             const id = String(filters?.admin_user?.id);
             const record = enrolledUsers.get(id);
             if (!record || (filters?.enabled !== undefined && record.enabled !== filters.enabled)) {
@@ -232,14 +247,29 @@ const createMockStrapi = ({
             }
             return record;
           },
-          count: async ({ filters }) => {
+          findMany: async ({ filters } = {}) => {
+            const id = filters?.admin_user?.id !== undefined ? String(filters.admin_user.id) : undefined;
+            if (id !== undefined) {
+              const rec = enrolledUsers.get(id);
+              return rec ? [rec] : [];
+            }
+            return [...enrolledUsers.values()];
+          },
+          count: async ({ filters } = {}) => {
             const id = String(filters?.admin_user?.id);
             const record = enrolledUsers.get(id);
             return record && record.enabled === filters?.enabled ? 1 : 0;
           },
           create: async ({ data }) => {
             const id = String(data.admin_user.id);
-            const record = { id: Number(id) || 1, documentId: `doc-${id}`, ...data };
+            const record = {
+              id: Number(id) || ++nextRowId,
+              documentId: `doc-${id}`,
+              userId: id,
+              counter: '0',
+              recovery_version: 0,
+              ...data,
+            };
             enrolledUsers.set(id, record);
             return record;
           },
@@ -253,17 +283,29 @@ const createMockStrapi = ({
             }
             return null;
           },
+          delete: async ({ documentId }) => {
+            for (const [key, rec] of enrolledUsers.entries()) {
+              if (rec.documentId === documentId) enrolledUsers.delete(key);
+            }
+          },
         };
       }
       if (uid === 'plugin::strapi-identity.mfa-temp') {
         return {
-          findFirst: async ({ filters }) => {
+          findFirst: async ({ filters } = {}) => {
             const id = String(filters?.admin_user?.id);
             return tempSecrets.get(id) ?? null;
           },
+          findMany: async ({ filters } = {}) => {
+            if (filters?.admin_user?.id !== undefined) {
+              const rec = tempSecrets.get(String(filters.admin_user.id));
+              return rec ? [rec] : [];
+            }
+            return [...tempSecrets.values()];
+          },
           create: async ({ data }) => {
             const id = String(data.admin_user.id);
-            const record = { id: Number(id) || 1, documentId: `temp-${id}`, ...data };
+            const record = { id: ++nextRowId, documentId: `temp-${id}`, attempts: 0, ...data };
             tempSecrets.set(id, record);
             return record;
           },
@@ -284,9 +326,79 @@ const createMockStrapi = ({
           },
         };
       }
+      if (uid === 'plugin::strapi-identity.email-otp') {
+        const matchOtps = (filters = {}) =>
+          [...emailOtps.values()].filter((row) => {
+            if (
+              filters.admin_user?.id !== undefined &&
+              String(row.userId) !== String(filters.admin_user.id)
+            ) {
+              return false;
+            }
+            if (filters.purpose !== undefined && row.purpose !== filters.purpose) return false;
+            return true;
+          });
+        return {
+          findFirst: async ({ filters } = {}) => matchOtps(filters)[0] ?? null,
+          findMany: async ({ filters } = {}) => matchOtps(filters),
+          create: async ({ data }) => {
+            const rowId = ++nextRowId;
+            const documentId = `otp-${rowId}`;
+            const record = {
+              id: rowId,
+              documentId,
+              userId: String(data.admin_user.id),
+              consumed: false,
+              attempts: 0,
+              ...data,
+            };
+            emailOtps.set(documentId, record);
+            return record;
+          },
+          delete: async ({ documentId }) => {
+            emailOtps.delete(documentId);
+          },
+        };
+      }
+      if (uid === 'plugin::strapi-identity.mfa-challenge') {
+        const matchChallenges = (filters = {}) =>
+          [...challenges.values()].filter((row) => {
+            if (filters.jti !== undefined && row.jti !== filters.jti) return false;
+            if (
+              filters.admin_user?.id !== undefined &&
+              String(row.userId) !== String(filters.admin_user.id)
+            ) {
+              return false;
+            }
+            return true;
+          });
+        return {
+          findFirst: async ({ filters } = {}) => matchChallenges(filters)[0] ?? null,
+          findMany: async ({ filters } = {}) => matchChallenges(filters),
+          create: async ({ data }) => {
+            const rowId = ++nextRowId;
+            const documentId = `chal-${rowId}`;
+            const record = {
+              id: rowId,
+              documentId,
+              userId: String(data.admin_user.id),
+              consumed: false,
+              ...data,
+            };
+            challenges.set(data.jti, record);
+            return record;
+          },
+          delete: async ({ documentId }) => {
+            for (const [key, row] of challenges.entries()) {
+              if (row.documentId === documentId) challenges.delete(key);
+            }
+          },
+        };
+      }
       throw new Error(`Unexpected documents UID: ${uid}`);
     },
     db: {
+      transaction: async (fn) => fn({}),
       metadata: {
         get: (uid) => ({
           tableName: uid,
@@ -294,38 +406,119 @@ const createMockStrapi = ({
             counter: { columnName: 'counter' },
             failed_attempts: { columnName: 'failed_attempts' },
             locked_until: { columnName: 'locked_until' },
+            attempts: { columnName: 'attempts' },
+            consumed: { columnName: 'consumed' },
+            recovery_codes: { columnName: 'recovery_codes' },
+            recovery_version: { columnName: 'recovery_version' },
+            jti: { columnName: 'jti' },
+            expires_at: { columnName: 'expires_at' },
           },
         }),
       },
       connection: Object.assign(
-        () => {
-          let targetId;
-          let isCounterUpdate = false;
+        (table) => {
+          const conditions = [];
           const builder = {
-            where: (_col, val) => {
-              targetId = val;
+            where: (col, val) => {
+              conditions.push({ type: 'eq', col, val });
               return builder;
             },
-            andWhere: (arg) => {
-              if (typeof arg === 'string' && arg.includes('counter')) {
-                isCounterUpdate = true;
+            andWhere: (arg1, arg2, arg3) => {
+              if (typeof arg1 === 'function') {
+                conditions.push({ type: 'notConsumed' });
+              } else if (arg1 && typeof arg1 === 'object' && arg1.__raw) {
+                conditions.push({ type: 'raw', sql: arg1.sql, bindings: arg1.bindings });
+              } else {
+                conditions.push({ type: 'cmp', col: arg1, op: arg2, val: arg3 });
               }
               return builder;
             },
             update: async (values) => {
-              if (isCounterUpdate && typeof values.counter === 'number') {
-                const prev = claimedSteps.get(targetId) ?? 0;
-                if (prev >= values.counter) return 0;
-                claimedSteps.set(targetId, values.counter);
+              if (table === 'plugin::strapi-identity.mfa-challenge') {
+                const jtiCond = conditions.find((c) => c.col === 'jti');
+                const expCond = conditions.find((c) => c.col === 'expires_at');
+                const rec = jtiCond ? challenges.get(jtiCond.val) : null;
+                if (!rec || rec.consumed === true) return 0;
+                if (expCond && !(Number(rec.expires_at) > Number(expCond.val))) return 0;
+                rec.consumed = true;
                 return 1;
               }
+
+              const idCond = conditions.find((c) => c.col === 'id');
+              const rec = idCond ? findRecordById(table, idCond.val) : null;
+              if (!rec) return 0;
+
+              if (table === 'plugin::strapi-identity.email-otp' && values.consumed === true) {
+                if (rec.consumed === true) return 0;
+                rec.consumed = true;
+                return 1;
+              }
+
+              if (values.recovery_codes !== undefined && values.recovery_version !== undefined) {
+                const rawCond = conditions.find(
+                  (c) => c.type === 'raw' && c.bindings?.includes('recovery_version')
+                );
+                const expectedVersion = Number(rawCond?.bindings?.[1] ?? 0);
+                if (Number(rec.recovery_version ?? 0) !== expectedVersion) return 0;
+                rec.recovery_codes = JSON.parse(values.recovery_codes);
+                rec.recovery_version = values.recovery_version;
+                return 1;
+              }
+
+              if (typeof values.counter === 'number') {
+                const prev = Number(rec.counter ?? 0);
+                if (prev >= values.counter) return 0;
+                rec.counter = String(values.counter);
+                return 1;
+              }
+
+              if (values.attempts && values.attempts.__raw) {
+                const rawCond = conditions.find((c) => c.type === 'raw' && c.sql.includes('<'));
+                const max = Number(rawCond?.bindings?.[1] ?? 5);
+                const current = Number(rec.attempts ?? 0);
+                if (current >= max) return 0;
+                rec.attempts = current + 1;
+                return 1;
+              }
+
+              if (values.failed_attempts === 0 && values.locked_until === null) {
+                const lockCond = conditions.find((c) => c.col === 'locked_until');
+                if (lockCond) {
+                  if (
+                    Number(rec.failed_attempts ?? 0) >= 5 &&
+                    rec.locked_until &&
+                    Number(rec.locked_until) <= Number(lockCond.val)
+                  ) {
+                    rec.failed_attempts = 0;
+                    rec.locked_until = null;
+                    return 1;
+                  }
+                  return 0;
+                }
+                rec.failed_attempts = 0;
+                rec.locked_until = null;
+                return 1;
+              }
+
+              if (values.failed_attempts && values.failed_attempts.__raw) {
+                const rawCond = conditions.find((c) => c.type === 'raw' && c.sql.includes('<'));
+                const max = Number(rawCond?.bindings?.[1] ?? 5);
+                const current = Number(rec.failed_attempts ?? 0);
+                if (current >= max) return 0;
+                rec.failed_attempts = current + 1;
+                if (rec.failed_attempts >= max && values.locked_until?.bindings?.[2]) {
+                  rec.locked_until = values.locked_until.bindings[2];
+                }
+                return 1;
+              }
+
               return 1;
             },
           };
           return builder;
         },
         {
-          raw: (sql) => sql,
+          raw: (sql, bindings = []) => ({ __raw: true, sql, bindings }),
         }
       ),
       query: (uid) => {
@@ -378,10 +571,10 @@ const createMockStrapi = ({
         };
       }
       if (uid === 'plugin::strapi-identity.secret') {
-        return {
-          ...plugin.services.secret,
-          generateEmailOTP: async () => '123456',
-        };
+        return plugin.services.secret;
+      }
+      if (uid === 'plugin::strapi-identity.admin') {
+        return plugin.services.admin;
       }
       if (uid === 'plugin::strapi-identity.email') {
         return {
@@ -413,6 +606,8 @@ const createMockStrapi = ({
     sessions,
     enrolledUsers,
     tempSecrets,
+    emailOtps,
+    challenges,
   };
 };
 
@@ -421,16 +616,20 @@ const createMockCtx = ({
   path = '/admin',
   body = {},
   headers = {},
+  params = {},
+  ip = '127.0.0.1',
   requestCookies = {},
   initialSetCookies = [],
 } = {}) => {
   let setCookieHeader = [...initialSetCookies];
   const setCookiesCalls = [];
+  const responseHeaders = {};
   let redirectedTo = null;
 
   const ctx = {
     method,
     path,
+    params,
     status: 200,
     body: undefined,
     state: {},
@@ -438,6 +637,7 @@ const createMockCtx = ({
       body,
       headers,
       header: headers,
+      ip,
       secure: false,
     },
     res: {
@@ -447,6 +647,9 @@ const createMockCtx = ({
           setCookieHeader = [];
         }
       },
+    },
+    set: (name, value) => {
+      responseHeaders[name.toLowerCase()] = value;
     },
     cookies: {
       get: (name) => requestCookies[name],
@@ -466,6 +669,7 @@ const createMockCtx = ({
     ctx,
     getSetCookieHeader: () => setCookieHeader,
     setCookiesCalls,
+    responseHeaders,
     getRedirectedTo: () => redirectedTo,
   };
 };
@@ -960,9 +1164,15 @@ describe('Critical Security Fixes', () => {
         ],
       ]);
 
-      const { strapi, generatedSessions, revokedSessions, enrolledUsers } = createMockStrapi({
-        sessions,
-      });
+      const adminUsers = new Map([
+        ['11', { id: 11, email: 'a@example.com', isActive: true, blocked: false }],
+      ]);
+
+      const { strapi, generatedSessions, revokedSessions, enrolledUsers, challenges } =
+        createMockStrapi({
+          sessions,
+          adminUsers,
+        });
 
       globalThis.strapi = strapi;
       const ctrl = plugin.controllers.controller({ strapi });
@@ -998,7 +1208,7 @@ describe('Critical Security Fixes', () => {
 
       // has-mfa policy must also reject non-mfa JWTs
       assert.equal(
-        plugin.policies['has-mfa'](
+        await plugin.policies['has-mfa'](
           { request: { header: { cookie: `strapi_admin_mfa=${accessJwt}` } } },
           {},
           { strapi }
@@ -1006,22 +1216,34 @@ describe('Critical Security Fixes', () => {
         false
       );
 
-      // Valid MFA cookie + valid TOTP code produces a session with metadata.mfaVerified === true
+      // Valid MFA cookie backed by active server-side challenge + valid TOTP code produces verified session
       const encryptedNew = strapi.service('admin::encryption').encrypt(totpSecret.base32);
       enrolledUsers.set('11', {
         id: 11,
         documentId: 'doc-11',
+        userId: '11',
         type: 'totp',
         enabled: true,
         secret: encryptedNew,
+        counter: '0',
         recovery_codes: [],
+        recovery_version: 0,
+      });
+      challenges.set('jti-11', {
+        id: 901,
+        documentId: 'chal-901',
+        jti: 'jti-11',
+        userId: '11',
+        mfa_type: 'totp',
+        expires_at: String(Date.now() + 60_000),
+        consumed: false,
       });
       const mfaCookie = jwt.sign(
-        { userId: '11', deviceId: 'dev-1', rememberMe: true, type: 'mfa', mfaType: 'totp' },
+        { jti: 'jti-11', userId: '11', deviceId: 'dev-1', rememberMe: true, type: 'mfa', mfaType: 'totp' },
         SECRET
       );
       assert.equal(
-        plugin.policies['has-mfa'](
+        await plugin.policies['has-mfa'](
           { request: { header: { cookie: `strapi_admin_mfa=${mfaCookie}` } } },
           {},
           { strapi }
@@ -1102,13 +1324,20 @@ describe('Critical Security Fixes', () => {
       assert.notEqual(storedTemp, secret.base32);
 
       const code = new TOTP({ secret }).generate();
-      assert.equal(await plugin.services.secret.validateTempToken('77', code), true);
+      const matchedStep = await plugin.services.secret.validateTempToken('77', code);
+      assert.equal(typeof matchedStep, 'number');
 
-      await plugin.services.secret.setupFullSecret('77');
+      await plugin.services.secret.setupFullSecret('77', matchedStep);
       const storedFull = enrolledUsers.get('77')?.secret;
       assert.ok(storedFull.startsWith('v1:'));
       assert.notEqual(storedFull, secret.base32);
-      assert.equal(await plugin.services.secret.validateTokenOrRecoveryCode('77', code), true);
+      // Immediate replay of enrollment code is rejected, while next time-step succeeds
+      assert.equal(await plugin.services.secret.validateTokenOrRecoveryCode('77', code), false);
+      const nextStepCode = new TOTP({ secret }).generate({ timestamp: Date.now() + 30_000 });
+      assert.equal(
+        await plugin.services.secret.validateTokenOrRecoveryCode('77', nextStepCode),
+        true
+      );
 
       // 2. Fallback HKDF encryption (enc-v2:) when admin.secrets.encryptionKey is unset
       const noEncKey = createMockStrapi({ encryptionKey: '' });
@@ -1118,11 +1347,11 @@ describe('Critical Security Fixes', () => {
       assert.ok(storedFallback.startsWith('enc-v2:'), `Expected enc-v2:, got ${storedFallback}`);
       assert.notEqual(storedFallback, fallbackSecret.base32);
       assert.equal(
-        await plugin.services.secret.validateTempToken(
+        typeof (await plugin.services.secret.validateTempToken(
           '88',
           new TOTP({ secret: fallbackSecret }).generate()
-        ),
-        true
+        )),
+        'number'
       );
 
       // 3. Legacy v0.8.x plaintext base32 secret still verifies and lazily upgrades to v1:
@@ -1216,6 +1445,607 @@ describe('Critical Security Fixes', () => {
         data: { enabled: true, enforce: true, email_enabled: true },
         error: null,
       });
+    });
+  });
+
+  describe('Security Scan High & Medium Fixes (#1-#7)', () => {
+    it('#1 & #5: blocks PUT /admin/users/me, normalizes paths, separates /admin API prefix from custom admin.path, and restricts static asset matching', async () => {
+      const enrolledUsers = new Map([['5', { id: 5, documentId: 'doc-5', enabled: true, type: 'totp' }]]);
+      const sessions = new Map([
+        [
+          'sess-unverified',
+          {
+            userId: '5',
+            sessionId: 'sess-unverified',
+            origin: 'admin',
+            status: 'active',
+            metadata: {},
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        ],
+      ]);
+
+      const { strapi, middlewares, revokedSessions } = createMockStrapi({
+        enrolledUsers,
+        sessions,
+        configOverrides: { 'admin.path': '/dashboard' },
+      });
+      globalThis.strapi = strapi;
+      plugin.register({ strapi });
+      const enforceMiddleware = middlewares[1];
+
+      const unenrolledToken = jwt.sign(
+        { userId: '55', sessionId: 'sess-55', type: 'access' },
+        SECRET
+      );
+
+      // PUT /admin/users/me blocked with 403 while GET /admin/users/me passes
+      let nextCalled = false;
+      const putMe = createMockCtx({
+        method: 'PUT',
+        path: '/admin/users/me',
+        headers: { authorization: `Bearer ${unenrolledToken}` },
+        body: { email: 'attacker@evil.test' },
+      });
+      await enforceMiddleware(putMe.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(putMe.ctx.status, 403);
+
+      const getMe = createMockCtx({
+        method: 'GET',
+        path: '/admin/users/me',
+        headers: { authorization: `Bearer ${unenrolledToken}` },
+      });
+      await enforceMiddleware(getMe.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, true);
+
+      // Admin API path ending in .map (api::map.map) blocked; POST /dashboard/app.js blocked; GET /dashboard/app.js (cookie) allowed
+      nextCalled = false;
+      const mapApi = createMockCtx({
+        method: 'GET',
+        path: '/content-manager/collection-types/api::map.map',
+        headers: { authorization: `Bearer ${unenrolledToken}` },
+      });
+      await enforceMiddleware(mapApi.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(mapApi.ctx.status, 403);
+
+      const postAsset = createMockCtx({
+        method: 'POST',
+        path: '/dashboard/app.js',
+        requestCookies: { my_admin_jwt: unenrolledToken },
+      });
+      await enforceMiddleware(postAsset.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(postAsset.ctx.status, 403);
+
+      const getAsset = createMockCtx({
+        method: 'GET',
+        path: '/dashboard/app.js',
+        requestCookies: { my_admin_jwt: unenrolledToken },
+      });
+      await enforceMiddleware(getAsset.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, true);
+
+      // Unnormalized POST /ADMIN/access-token/ still blocked & revoked even with custom admin.path
+      const unverifiedRefresh = jwt.sign(
+        { userId: '5', sessionId: 'sess-unverified', type: 'refresh' },
+        SECRET
+      );
+      nextCalled = false;
+      const refreshBypass = createMockCtx({
+        method: 'POST',
+        path: '/ADMIN/access-token/',
+        requestCookies: { strapi_admin_refresh: unverifiedRefresh },
+      });
+      await enforceMiddleware(refreshBypass.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(refreshBypass.ctx.status, 403);
+      assert.deepEqual(revokedSessions, [{ userId: '5', sessionId: 'sess-unverified' }]);
+    });
+
+    it('#2: plugin-owned rate limiter cannot be bypassed via body.email and Email OTP enforces 60s per-user cooldown', async () => {
+      const adminRouter = plugin.routes.admin();
+      const rateLimitedPaths = [
+        '/verify',
+        '/verify/resend',
+        '/enable',
+        '/setup',
+        '/disable',
+        '/enable-email',
+        '/setup-email',
+        '/disable-email/request',
+      ];
+      for (const routePath of rateLimitedPaths) {
+        const route = adminRouter.routes.find((r) => r.path === routePath);
+        const mws = route?.config?.middlewares ?? [];
+        assert.equal(mws.includes('admin::rateLimit'), false, `${routePath} must not use admin::rateLimit`);
+        assert.ok(
+          mws.some(
+            (m) =>
+              m === 'plugin::strapi-identity.rate-limit' ||
+              (typeof m === 'object' && m.name === 'plugin::strapi-identity.rate-limit')
+          ),
+          `${routePath} must use plugin::strapi-identity.rate-limit`
+        );
+      }
+
+      const { strapi, sentEmails } = createMockStrapi();
+      globalThis.strapi = strapi;
+      const rl = plugin.middlewares['rate-limit']({ max: 3, intervalMs: 60_000 }, { strapi });
+
+      for (let i = 1; i <= 4; i++) {
+        const { ctx, responseHeaders } = createMockCtx({
+          method: 'POST',
+          path: '/strapi-identity/verify',
+          body: { email: `attacker-${i}@evil.test` },
+        });
+        ctx.state = { user: { id: 99 } };
+        let passed = false;
+        await rl(ctx, async () => {
+          passed = true;
+        });
+        if (i <= 3) {
+          assert.equal(passed, true);
+        } else {
+          assert.equal(passed, false);
+          assert.equal(ctx.status, 429);
+          assert.ok(Number(responseHeaders['retry-after']) >= 1);
+        }
+      }
+
+      // Immediate second enable-email hits 60s per-user DB cooldown (429)
+      const ctrl = plugin.controllers.controller({ strapi });
+      const req1 = createMockCtx({ method: 'POST', path: '/strapi-identity/enable-email' });
+      req1.ctx.state = { user: { id: 12, email: 'user12@example.com' } };
+      await ctrl.enableEmail(req1.ctx);
+      assert.equal(req1.ctx.status, 200);
+      assert.equal(sentEmails.length, 1);
+
+      const req2 = createMockCtx({ method: 'POST', path: '/strapi-identity/enable-email' });
+      req2.ctx.state = { user: { id: 12, email: 'user12@example.com' } };
+      await ctrl.enableEmail(req2.ctx);
+      assert.equal(req2.ctx.status, 429);
+      assert.equal(sentEmails.length, 1);
+    });
+
+    it('#3: enforces interactive auth, forbids self-reset & Super Admin privilege escalation, and purges all MFA artifacts & sessions on reset', async () => {
+      const adminRouter = plugin.routes.admin();
+      for (const [method, path] of [
+        ['GET', '/config'],
+        ['PUT', '/config'],
+        ['GET', '/admin/user/:id'],
+        ['DELETE', '/admin/user/:id'],
+      ]) {
+        const route = adminRouter.routes.find((r) => r.method === method && r.path === path);
+        assert.deepEqual(route?.config?.auth?.strategies, ['admin']);
+        assert.ok(route?.config?.policies?.includes('is-interactive-admin'));
+      }
+
+      const enrolledUsers = new Map([
+        ['1', { id: 1, documentId: 'doc-1', userId: '1', enabled: true, type: 'totp' }],
+        ['2', { id: 2, documentId: 'doc-2', userId: '2', enabled: true, type: 'email' }],
+      ]);
+      const tempSecrets = new Map([['2', { id: 20, documentId: 'temp-2', secret: 'v1:a:b:c' }]]);
+      const emailOtps = new Map([['otp-1', { id: 21, documentId: 'otp-1', userId: '2', purpose: 'login' }]]);
+      const challenges = new Map([['jti-2', { id: 22, documentId: 'chal-2', jti: 'jti-2', userId: '2' }]]);
+      const sessions = new Map([
+        ['sess-2', { userId: '2', sessionId: 'sess-2', origin: 'admin', status: 'active' }],
+      ]);
+      const adminUsers = new Map([
+        ['1', { id: 1, roles: [{ code: 'strapi-super-admin' }] }],
+        ['2', { id: 2, roles: [{ code: 'strapi-editor' }] }],
+      ]);
+
+      const { strapi, invalidatedUsers } = createMockStrapi({
+        enrolledUsers,
+        tempSecrets,
+        emailOtps,
+        challenges,
+        sessions,
+        adminUsers,
+      });
+      globalThis.strapi = strapi;
+      const adminCtrl = plugin.controllers.admin({ strapi });
+
+      // Self-reset forbidden
+      const selfCtx = createMockCtx({ method: 'DELETE', path: '/strapi-identity/admin/user/1', params: { id: '1' } });
+      selfCtx.ctx.state = { user: { id: 1, roles: [{ code: 'strapi-super-admin' }] } };
+      await adminCtrl.reset(selfCtx.ctx);
+      assert.equal(selfCtx.ctx.status, 403);
+
+      // Non-Super-Admin resetting Super Admin forbidden
+      const escCtx = createMockCtx({ method: 'DELETE', path: '/strapi-identity/admin/user/1', params: { id: '1' } });
+      escCtx.ctx.state = { user: { id: 2, roles: [{ code: 'strapi-editor' }] } };
+      await adminCtrl.reset(escCtx.ctx);
+      assert.equal(escCtx.ctx.status, 403);
+
+      // Super Admin resetting Editor when session invalidation throws -> fails closed and preserves all MFA records
+      const origSm = strapi.sessionManager;
+      strapi.sessionManager = (origin) => ({
+        ...origSm(origin),
+        invalidateRefreshToken: async () => {
+          throw new Error('Session store unavailable');
+        },
+      });
+      const failRevokeCtx = createMockCtx({
+        method: 'DELETE',
+        path: '/strapi-identity/admin/user/2',
+        params: { id: '2' },
+      });
+      failRevokeCtx.ctx.state = { user: { id: 1, roles: [{ code: 'strapi-super-admin' }] } };
+      await adminCtrl.reset(failRevokeCtx.ctx);
+      assert.equal(failRevokeCtx.ctx.status, 500);
+      assert.equal(enrolledUsers.has('2'), true);
+      assert.equal(tempSecrets.has('2'), true);
+      assert.equal(emailOtps.size, 1);
+      assert.equal(challenges.size, 1);
+
+      // Missing invalidateRefreshToken method -> also fails closed and preserves all MFA records
+      strapi.sessionManager = () => ({});
+      const missingRevokeCtx = createMockCtx({
+        method: 'DELETE',
+        path: '/strapi-identity/admin/user/2',
+        params: { id: '2' },
+      });
+      missingRevokeCtx.ctx.state = { user: { id: 1, roles: [{ code: 'strapi-super-admin' }] } };
+      await adminCtrl.reset(missingRevokeCtx.ctx);
+      assert.equal(missingRevokeCtx.ctx.status, 500);
+      assert.equal(enrolledUsers.has('2'), true);
+      assert.equal(sessions.has('sess-2'), true);
+
+      // Restore working sessionManager and verify sessions are revoked BEFORE MFA records are deleted
+      strapi.sessionManager = origSm;
+      const okCtx = createMockCtx({ method: 'DELETE', path: '/strapi-identity/admin/user/2', params: { id: '2' } });
+      okCtx.ctx.state = { user: { id: 1, roles: [{ code: 'strapi-super-admin' }] } };
+      await adminCtrl.reset(okCtx.ctx);
+      assert.equal(okCtx.ctx.status, 200);
+      assert.equal(enrolledUsers.has('2'), false);
+      assert.equal(tempSecrets.has('2'), false);
+      assert.equal(emailOtps.size, 0);
+      assert.equal(challenges.size, 0);
+      assert.equal(sessions.has('sess-2'), false);
+      assert.deepEqual(invalidatedUsers, ['2']);
+    });
+
+    it('#4: atomically consumes recovery codes (CAS) and Email OTPs under concurrent replay', async () => {
+      const { strapi } = createMockStrapi();
+      globalThis.strapi = strapi;
+
+      const tempSecret = await plugin.services.secret.setupTemporarySecret('31');
+      const step = await plugin.services.secret.validateTempToken(
+        '31',
+        new TOTP({ secret: tempSecret }).generate()
+      );
+      const codes = await plugin.services.secret.setupFullSecret('31', step);
+
+      // 5 concurrent identical recovery code submissions -> exactly 1 succeeds
+      const sameResults = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          plugin.services.secret.validateTokenOrRecoveryCode('31', codes[0])
+        )
+      );
+      assert.equal(sameResults.filter(Boolean).length, 1);
+
+      // 2 concurrent distinct recovery codes -> both succeed without overwriting each other
+      const distinctResults = await Promise.all([
+        plugin.services.secret.validateTokenOrRecoveryCode('31', codes[1]),
+        plugin.services.secret.validateTokenOrRecoveryCode('31', codes[2]),
+      ]);
+      assert.deepEqual(distinctResults, [true, true]);
+      assert.equal(await plugin.services.secret.validateTokenOrRecoveryCode('31', codes[1]), false);
+      assert.equal(await plugin.services.secret.validateTokenOrRecoveryCode('31', codes[2]), false);
+
+      // 5 concurrent identical Email OTP submissions -> exactly 1 succeeds
+      const otp = await plugin.services.secret.generateEmailOTP('32', 'login');
+      const otpResults = await Promise.all(
+        Array.from({ length: 5 }, () => plugin.services.secret.validateEmailOTP('32', otp, 'login'))
+      );
+      assert.equal(otpResults.filter(Boolean).length, 1);
+    });
+
+    it('#6: consumes server-side MFA challenges once and blocks disabled/blocked users on verify & resend', async () => {
+      const totpSecret = new Secret({ size: 20 });
+      const adminUsers = new Map([
+        ['11', { id: 11, email: 'active@example.com', isActive: true, blocked: false }],
+        ['12', { id: 12, email: 'blocked@example.com', isActive: true, blocked: true }],
+      ]);
+      const { strapi, enrolledUsers, challenges } = createMockStrapi({ adminUsers });
+      globalThis.strapi = strapi;
+      const ctrl = plugin.controllers.controller({ strapi });
+
+      enrolledUsers.set('11', {
+        id: 11,
+        documentId: 'doc-11',
+        userId: '11',
+        type: 'totp',
+        enabled: true,
+        secret: strapi.service('admin::encryption').encrypt(totpSecret.base32),
+        counter: '0',
+        recovery_codes: [],
+        recovery_version: 0,
+      });
+
+      // Missing challenge row rejected by has-mfa
+      const missingChallengeCookie = jwt.sign(
+        { jti: 'missing-jti', userId: '11', deviceId: 'd1', rememberMe: false, type: 'mfa', mfaType: 'totp' },
+        SECRET
+      );
+      assert.equal(
+        await plugin.policies['has-mfa'](
+          { request: { header: { cookie: `strapi_admin_mfa=${missingChallengeCookie}` } } },
+          {},
+          { strapi }
+        ),
+        false
+      );
+
+      // Active challenge consumed on first verify(); replay gets 401
+      challenges.set('jti-once', {
+        id: 601,
+        documentId: 'chal-601',
+        jti: 'jti-once',
+        userId: '11',
+        mfa_type: 'totp',
+        expires_at: String(Date.now() + 60_000),
+        consumed: false,
+      });
+      const onceCookie = jwt.sign(
+        { jti: 'jti-once', userId: '11', deviceId: 'd1', rememberMe: false, type: 'mfa', mfaType: 'totp' },
+        SECRET
+      );
+      const code = new TOTP({ secret: totpSecret }).generate();
+      const v1 = createMockCtx({
+        method: 'POST',
+        path: '/strapi-identity/verify',
+        body: { code },
+        requestCookies: { strapi_admin_mfa: onceCookie },
+      });
+      await ctrl.verify(v1.ctx);
+      assert.equal(v1.ctx.status, 200);
+
+      const v2 = createMockCtx({
+        method: 'POST',
+        path: '/strapi-identity/verify',
+        body: { code },
+        requestCookies: { strapi_admin_mfa: onceCookie },
+      });
+      await ctrl.verify(v2.ctx);
+      assert.equal(v2.ctx.status, 401);
+
+      // Blocked user rejected with 403 and challenge revoked
+      challenges.set('jti-blocked', {
+        id: 602,
+        documentId: 'chal-602',
+        jti: 'jti-blocked',
+        userId: '12',
+        mfa_type: 'email',
+        expires_at: String(Date.now() + 60_000),
+        consumed: false,
+      });
+      const blockedCookie = jwt.sign(
+        { jti: 'jti-blocked', userId: '12', deviceId: 'd2', rememberMe: false, type: 'mfa', mfaType: 'email' },
+        SECRET
+      );
+      const blockedResend = createMockCtx({
+        method: 'POST',
+        path: '/strapi-identity/verify/resend',
+        requestCookies: { strapi_admin_mfa: blockedCookie },
+      });
+      await ctrl.resendVerifyOTP(blockedResend.ctx);
+      assert.equal(blockedResend.ctx.status, 403);
+      assert.equal(challenges.has('jti-blocked'), false);
+    });
+
+    it('#7: blocks overwriting active MFA via abandoned setup state and enforces mfa-temp TTL and attempt limit', async () => {
+      const { strapi, tempSecrets } = createMockStrapi();
+      globalThis.strapi = strapi;
+
+      // Setup user 70 with TOTP
+      const s70 = await plugin.services.secret.setupTemporarySecret('70');
+      const step70 = await plugin.services.secret.validateTempToken(
+        '70',
+        new TOTP({ secret: s70 }).generate()
+      );
+      await plugin.services.secret.setupFullSecret('70', step70);
+
+      // Abandoned mfa-temp row cannot overwrite active MFA
+      tempSecrets.set('70', {
+        id: 777,
+        documentId: 'temp-70',
+        secret: strapi.service('admin::encryption').encrypt(new Secret({ size: 20 }).base32),
+        expires_at: new Date(Date.now() + 60_000).toISOString(),
+        attempts: 0,
+      });
+      await assert.rejects(
+        () => plugin.services.secret.setupFullSecret('70', step70),
+        /MFA is already enabled/
+      );
+      await assert.rejects(
+        () => plugin.services.secret.enableEmailMFA('70'),
+        /MFA is already enabled/
+      );
+
+      // Expired mfa-temp rejected & deleted
+      const s71 = await plugin.services.secret.setupTemporarySecret('71');
+      tempSecrets.get('71').expires_at = new Date(Date.now() - 1000).toISOString();
+      assert.equal(
+        await plugin.services.secret.validateTempToken('71', new TOTP({ secret: s71 }).generate()),
+        null
+      );
+      assert.equal(tempSecrets.has('71'), false);
+
+      // Attempt-exhausted mfa-temp rejected & deleted
+      const s72 = await plugin.services.secret.setupTemporarySecret('72');
+      for (let i = 0; i < 5; i++) {
+        assert.equal(await plugin.services.secret.validateTempToken('72', '000000'), null);
+      }
+      assert.equal(
+        await plugin.services.secret.validateTempToken('72', new TOTP({ secret: s72 }).generate()),
+        null
+      );
+      assert.equal(tempSecrets.has('72'), false);
+    });
+
+    it('#8: fails closed (503) on isUserEnrolled DB errors, strips set-cookie before async revocation, supports RS256 cookies & server.url subpaths, cleans all MFA tables on disable, and hardens email headers/templates', async () => {
+      // 1. Fail-closed 503 when isUserEnrolled throws (even under enforce=false)
+      const failing = createMockStrapi({
+        mfaConfig: { enabled: true, enforce: false, email_enabled: false, issuer: 'Strapi' },
+      });
+      const origDocs = failing.strapi.documents;
+      failing.strapi.documents = (uid) => {
+        if (uid === 'plugin::strapi-identity.mfa-token') {
+          return {
+            ...origDocs(uid),
+            count: async () => {
+              throw new Error('DB connection lost');
+            },
+          };
+        }
+        return origDocs(uid);
+      };
+      globalThis.strapi = failing.strapi;
+      plugin.register({ strapi: failing.strapi });
+      const failMiddleware = failing.middlewares[1];
+      const tok = jwt.sign({ userId: '5', sessionId: 's5', type: 'access' }, SECRET);
+      const failReq = createMockCtx({
+        method: 'GET',
+        path: '/admin/users/me',
+        headers: { authorization: `Bearer ${tok}` },
+      });
+      let nextCalled = false;
+      await failMiddleware(failReq.ctx, async () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(failReq.ctx.status, 503);
+
+      // 2. replaceLogin strips Set-Cookie and response token BEFORE awaiting revokePreMfaSession
+      const enrolledUsers = new Map([['42', { id: 42, documentId: 'doc-42', enabled: true, type: 'totp' }]]);
+      const throwingRevoke = createMockStrapi({ enrolledUsers });
+      const origSm = throwingRevoke.strapi.sessionManager;
+      throwingRevoke.strapi.sessionManager = (origin) => ({
+        ...origSm(origin),
+        revokeSessionById: async () => {
+          throw new Error('Transient DB error during revoke');
+        },
+      });
+      globalThis.strapi = throwingRevoke.strapi;
+      plugin.register({ strapi: throwingRevoke.strapi });
+      const loginRoute = throwingRevoke.adminRoutes.find((r) => r.method === 'POST' && r.path === '/login');
+      const loginAttempt = createMockCtx({ method: 'POST', path: '/admin/login', body: {} });
+      const accessTok = jwt.sign({ userId: '42', sessionId: 's-leak', type: 'access' }, SECRET);
+
+      await assert.rejects(
+        () =>
+          loginRoute.config.middlewares[0](loginAttempt.ctx, async () => {
+            loginAttempt.ctx.cookies.set('strapi_admin_refresh', 'raw-refresh', { httpOnly: true });
+            loginAttempt.ctx.body = { data: { token: accessTok } };
+          }),
+        /Transient DB error during revoke/
+      );
+      assert.equal(loginAttempt.getSetCookieHeader().length, 0);
+      assert.deepEqual(loginAttempt.ctx.body.data, { data: {}, error: null });
+
+      // 3. Asymmetric RS256 access cookie resolution + server.url subpath cookie-path derivation
+      const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      });
+      const asym = createMockStrapi({
+        enrolledUsers: new Map([['7', { id: 7, documentId: 'doc-7', enabled: true, type: 'totp' }]]),
+        sessions: new Map([
+          ['s-rs', { sessionId: 's-rs', deviceId: 'dev-rs', userId: '7', origin: 'admin', status: 'active' }],
+        ]),
+        configOverrides: {
+          'admin.auth.options': { algorithm: 'RS256', publicKey },
+          'admin.auth.cookie.path': undefined,
+          'server.url': 'https://example.com/cms',
+          'admin.url': '/dashboard',
+          'admin.path': '/dashboard',
+        },
+      });
+      globalThis.strapi = asym.strapi;
+      const rsToken = jwt.sign({ userId: '7', sessionId: 's-rs', type: 'access' }, privateKey, {
+        algorithm: 'RS256',
+      });
+      assert.deepEqual(plugin.services.config.resolveAdminCookie(rsToken), {
+        userId: '7',
+        sessionId: 's-rs',
+      });
+
+      // Verify refresh cookie uses /cms/admin and access cookie clear uses /cms/dashboard under server.url=/cms
+      plugin.register({ strapi: asym.strapi });
+      const ssoRoute = asym.ssoRoutes.find((r) => r.method === 'POST' && r.path === '/connect/:provider');
+      const ssoRefresh = jwt.sign({ userId: '7', sessionId: 's-rs', type: 'refresh' }, SECRET);
+      const ssoCb = createMockCtx({ method: 'POST', path: '/admin/connect/saml' });
+      await ssoRoute.config.middlewares[0](ssoCb.ctx, async () => {
+        ssoCb.ctx.cookies.set('strapi_admin_refresh', ssoRefresh, { httpOnly: true });
+        ssoCb.ctx.redirect('/cms/dashboard/auth/login/success');
+      });
+      const clearedAccess = ssoCb.setCookiesCalls.find(
+        (c) => c.name === 'my_admin_jwt' && c.value === null
+      );
+      assert.equal(clearedAccess?.options?.path, '/cms/dashboard');
+
+      // 4. disableMFAForAllUsers purges email-otp & mfa-challenge rows, sanitizeConfig rejects CRLF/bad email,
+      //    and email.ts quotes from_name & ignores prototype template keys
+      const cleanup = createMockStrapi({
+        mfaConfig: { enabled: true, enforce: true, email_enabled: true, documentId: 'cfg-1' },
+        enrolledUsers: new Map([['1', { id: 1, documentId: 'doc-1', userId: '1', enabled: true }]]),
+        tempSecrets: new Map([['1', { id: 2, documentId: 'temp-1' }]]),
+        emailOtps: new Map([['otp-1', { id: 3, documentId: 'otp-1', userId: '1', purpose: 'login' }]]),
+        challenges: new Map([['jti-1', { id: 4, documentId: 'chal-1', jti: 'jti-1', userId: '1' }]]),
+      });
+      const origCfgDocs = cleanup.strapi.documents;
+      cleanup.strapi.documents = (uid) => {
+        if (uid === 'plugin::strapi-identity.strapi-identity-config') {
+          return {
+            ...origCfgDocs(uid),
+            update: async ({ data }) => ({ ...cleanup.strapi.documents, ...data }),
+          };
+        }
+        return origCfgDocs(uid);
+      };
+      globalThis.strapi = cleanup.strapi;
+      await plugin.services.config.updateConfig({ enabled: false });
+      assert.equal(cleanup.enrolledUsers.size, 0);
+      assert.equal(cleanup.tempSecrets.size, 0);
+      assert.equal(cleanup.emailOtps.size, 0);
+      assert.equal(cleanup.challenges.size, 0);
+
+      assert.throws(
+        () => plugin.services.config.sanitizeConfig({ from_name: 'Admin\r\nBcc: evil@example.com' }),
+        /must not contain control or newline characters/
+      );
+      assert.throws(
+        () => plugin.services.config.sanitizeConfig({ from_email: 'a@b.com, c@d.com' }),
+        /must be a valid email address/
+      );
+
+      assert.equal(
+        plugin.services.email.formatSenderAddress('Admin <spoof@evil.test>, "Team"', 'noreply@example.com'),
+        '"Admin <spoof@evil.test>, \\"Team\\"" <noreply@example.com>'
+      );
+      assert.equal(
+        plugin.services.email.replaceTemplateVariables('Code: <%= OTP %> <%= toString %> <%= constructor %>', {
+          OTP: '654321',
+        }),
+        'Code: 654321  '
+      );
     });
   });
 });
