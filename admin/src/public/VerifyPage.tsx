@@ -114,6 +114,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
   const [error, setError] = useState<string | null>(null);
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
+  const [verified, setVerified] = useState(false);
   const [resendLoading, setResendLoading] = useState(false);
   const [resendSuccess, setResendSuccess] = useState(false);
 
@@ -139,6 +140,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
       }
 
       const { token, rememberMe } = data.data;
+      setVerified(true);
       dispatch({ type: 'admin/login', payload: { token, persist: rememberMe } });
     } catch (error) {
       setError(
@@ -151,13 +153,14 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
     }
   };
 
+  useEffect(() => {
+    if (verified && auth?.token) {
+      window.location.replace(adminPath);
+    }
+  }, [verified, auth?.token]);
+
   // Redirect to admin if no MFA session is active; fetch mfaType from the server
   useEffect(() => {
-    if (auth?.token) {
-      window.location.replace(adminPath);
-      return;
-    }
-
     const ac = new AbortController();
 
     (async () => {
@@ -170,6 +173,11 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
           return;
         }
 
+        // Clear any stale client token (e.g. from an earlier expired session before SSO/reset-password)
+        if (auth?.token) {
+          dispatch({ type: 'admin/logout' });
+        }
+
         const data = await response.json();
         setMfaType(data.data?.mfaType || null);
       } catch (error) {
@@ -179,7 +187,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
     })();
 
     return () => ac.abort();
-  }, [auth?.token]);
+  }, []);
 
   const handleResend = async () => {
     setResendLoading(true);
