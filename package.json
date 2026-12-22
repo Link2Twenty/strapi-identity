@@ -60,20 +60,20 @@
   },
   "devDependencies": {
     "@strapi/sdk-plugin": "^6.1.1",
-    "@strapi/typescript-utils": "^5.63.0",
+    "@strapi/typescript-utils": "^5.67.0",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/lodash": "^4.17.28",
-    "@types/react": "^18.3.31",
+    "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.3",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
     "@strapi/design-system": "^2.1.2",
-    "@strapi/email": "^5.64.0",
+    "@strapi/email": "^5.67.0",
     "@strapi/icons": "^2.1.2",
-    "@strapi/strapi": "^5.64.0",
+    "@strapi/strapi": "^5.67.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-intl": "^6.6.2",
@@ -82,7 +82,7 @@
   },
   "overrides": {
     "react-intl": {
-      "typescript": "$typescript"
+      "typescript": "^6.0.3"
     }
   },
   "strapi": {
