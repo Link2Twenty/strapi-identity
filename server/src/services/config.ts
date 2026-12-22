@@ -191,6 +191,8 @@ const disableEmailMFAForAllUsers = async () => {
 const disableMFAForAllUsers = async () => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
+  const otpDocument = strapi.documents('plugin::strapi-identity.email-otp');
+  const challengeDocument = strapi.documents('plugin::strapi-identity.mfa-challenge');
 
   const tokens = await tokenDocument.findMany({});
   for (const token of tokens) {
@@ -200,6 +202,16 @@ const disableMFAForAllUsers = async () => {
   const temps = await tempDocument.findMany({});
   for (const temp of temps) {
     await tempDocument.delete({ documentId: temp.documentId });
+  }
+
+  const otps = await otpDocument.findMany({});
+  for (const otp of otps) {
+    await otpDocument.delete({ documentId: otp.documentId });
+  }
+
+  const challenges = await challengeDocument.findMany({});
+  for (const challenge of challenges) {
+    await challengeDocument.delete({ documentId: challenge.documentId });
   }
 };
 
@@ -289,16 +301,43 @@ export const getAdminUserIdFromAccessToken = async (token: string) => {
   return resolved?.userId;
 };
 
+// Resolves the verification key and algorithm for admin JWTs, supporting both symmetric
+// (HS*) secrets and asymmetric (RS*/ES*/PS*) public keys configured in Strapi 5.
+const resolveAdminJwtVerifyConfig = (): { key: string; algorithm: jwt.Algorithm } | undefined => {
+  const legacyOptions =
+    strapi.config.get<{ algorithm?: string; publicKey?: string }>('admin.auth.options') ?? {};
+  const sessionOptions =
+    strapi.config.get<{ algorithm?: string; publicKey?: string }>('admin.auth.sessions.options') ??
+    {};
+  const merged = { ...legacyOptions, ...sessionOptions };
+  const algorithm = (merged.algorithm || 'HS256') as jwt.Algorithm;
+  const isAsymmetric =
+    algorithm.startsWith('RS') || algorithm.startsWith('ES') || algorithm.startsWith('PS');
+
+  if (isAsymmetric) {
+    if (!merged.publicKey) return undefined;
+    return { key: merged.publicKey, algorithm };
+  }
+
+  const secret = strapi.config.get<string | undefined>('admin.auth.secret');
+  if (!secret) return undefined;
+  return { key: secret, algorithm };
+};
+
 // Resolves the admin userId and sessionId from the admin panel's access cookie.
 // Used only for HTML navigation routing; expiry is ignored so expired cookies let the
 // admin panel perform its normal refresh flow instead of misrouting enrolled users.
 export const resolveAdminCookie = (
   token: string
 ): { userId: string; sessionId?: string } | undefined => {
-  const secret = strapi.config.get<string>('admin.auth.secret');
+  const verifyConfig = resolveAdminJwtVerifyConfig();
+  if (!verifyConfig) return undefined;
 
   try {
-    const decoded = jwt.verify(token, secret, { ignoreExpiration: true }) as {
+    const decoded = jwt.verify(token, verifyConfig.key, {
+      algorithms: [verifyConfig.algorithm],
+      ignoreExpiration: true,
+    }) as {
       userId?: string;
       sessionId?: string;
       type?: string;
@@ -474,18 +513,16 @@ export const revokeOtherAdminSessions = async (
 };
 
 /**
- * Checks if a user has completed MFA setup
+ * Checks if a user has completed MFA setup.
+ * Propagates database errors so enforcement middleware fails closed instead of treating an
+ * enrolled user as unenrolled during a transient DB failure.
  * @param userId the admin user ID to check
  * @returns true if the user has MFA enabled, false otherwise
  */
 export const isUserEnrolled = async (userId: string) => {
-  try {
-    const mfaExists = await strapi.documents('plugin::strapi-identity.mfa-token').count({
-      filters: { admin_user: { id: userId }, enabled: true },
-    });
+  const mfaExists = await strapi.documents('plugin::strapi-identity.mfa-token').count({
+    filters: { admin_user: { id: userId }, enabled: true },
+  });
 
-    return mfaExists > 0;
-  } catch {
-    return false;
-  }
+  return mfaExists > 0;
 };

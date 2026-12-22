@@ -1,3 +1,4 @@
+import { isMfaChallengeActive } from '../utils/mfa-challenge';
 import { MFA_COOKIE_NAME, verifyMfaCookie } from '../utils/mfa-cookie';
 
 import type { Plugin } from '@strapi/types';
@@ -14,8 +15,9 @@ const parseCookie = (cookieHeader: string, name: string): string | null => {
   return null;
 };
 
-// Ensures the caller holds a valid, unexpired, type==='mfa' challenge cookie.
-const policy: Plugin.LoadedPlugin['policies'][string] = (policyContext, _, { strapi }) => {
+// Ensures the caller holds a valid, unexpired, type==='mfa' challenge cookie backed by
+// an active unconsumed server-side mfa-challenge record.
+const policy: Plugin.LoadedPlugin['policies'][string] = async (policyContext, _, { strapi }) => {
   const secret = strapi.config.get<string>('admin.auth.secret');
   const cookieHeader = String(policyContext.request?.header?.cookie || '');
   const mfaCookie =
@@ -23,7 +25,10 @@ const policy: Plugin.LoadedPlugin['policies'][string] = (policyContext, _, { str
       MFA_COOKIE_NAME
     ) ?? parseCookie(cookieHeader, MFA_COOKIE_NAME);
 
-  return verifyMfaCookie(mfaCookie, secret) !== null;
+  const payload = verifyMfaCookie(mfaCookie, secret);
+  if (!payload) return false;
+
+  return isMfaChallengeActive(payload.jti, payload.userId);
 };
 
 export default policy;

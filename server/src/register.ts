@@ -1,10 +1,13 @@
 import crypto from 'crypto';
 
+import { createMfaChallenge, isMfaChallengeActive } from './utils/mfa-challenge';
 import {
   clearMfaCookie,
   getMfaCookieOptions,
   MFA_COOKIE_NAME,
+  resolveAdminAccessCookiePath,
   resolveAdminCookieSecure,
+  resolveAdminRefreshCookiePath,
   signMfaCookie,
   verifyMfaCookie,
 } from './utils/mfa-cookie';
@@ -16,8 +19,17 @@ import type { Core } from '@strapi/strapi';
 type RouteGroup = { routes?: Core.Route[] };
 type RouteGroupOrFactory = RouteGroup | ((...args: unknown[]) => RouteGroup);
 
+// Strapi 5 always mounts Admin API endpoints under /admin regardless of admin.path/admin.url.
+const ADMIN_API_PREFIX = '/admin';
+
 const STATIC_ASSET_RE =
   /\.(mjs|js|css|png|jpg|jpeg|gif|svg|ico|woff2?|ttf|eot|map)(\?.*)?$/;
+
+// Normalizes request paths to match @koa/router's default case-insensitive, optional-trailing-slash matching.
+const normalizePath = (rawPath: string): string => {
+  const normalized = rawPath.toLowerCase().replace(/\/+$/, '');
+  return normalized || '/';
+};
 
 const register: Plugin.LoadedPlugin['register'] = ({ strapi }) => {
   const { admin, config, server } = strapi;
@@ -107,8 +119,8 @@ const sendLoginEmailOtpIfNeeded = async (userId: string, mfaType: string) => {
   }
 };
 
-// Issues the short-lived pre-auth MFA cookie after stripping any full-session cookies.
-const issueMfaCookie = (
+// Persists a single-use server-side MFA challenge and issues the matching short-lived cookie.
+const issueMfaCookie = async (
   ctx: Parameters<Core.MiddlewareHandler>[0],
   params: {
     userId: string;
@@ -120,7 +132,8 @@ const issueMfaCookie = (
   }
 ) => {
   const { userId, deviceId, rememberMe, mfaType, secret, domain } = params;
-  const newToken = signMfaCookie({ userId, deviceId, rememberMe, mfaType }, secret);
+  const jti = await createMfaChallenge(userId, mfaType);
+  const newToken = signMfaCookie({ jti, userId, deviceId, rememberMe, mfaType }, secret);
   const opt = getMfaCookieOptions(ctx, domain);
   ctx.cookies.set(MFA_COOKIE_NAME, newToken, opt);
 };
@@ -131,7 +144,7 @@ const clearAccessCookie = (
   domain: string | undefined
 ) => {
   const tokenName = strapi.config.get<string>('admin.auth.cookie.name') || 'jwtToken';
-  const cookiePath = strapi.config.get<string>('admin.auth.cookie.path') || '/admin';
+  const cookiePath = resolveAdminAccessCookiePath();
   const secure = resolveAdminCookieSecure(Boolean(ctx.request?.secure));
   ctx.cookies.set(tokenName, null, {
     domain,
@@ -148,7 +161,7 @@ const clearRefreshCookie = (
   ctx: Parameters<Core.MiddlewareHandler>[0],
   domain: string | undefined
 ) => {
-  const cookiePath = strapi.config.get<string>('admin.auth.cookie.path') || '/admin';
+  const cookiePath = resolveAdminRefreshCookiePath();
   const secure = resolveAdminCookieSecure(Boolean(ctx.request?.secure));
   const sameSite: boolean | 'lax' | 'strict' | 'none' =
     strapi.config.get('admin.auth.cookie.sameSite') ?? 'lax';
@@ -238,11 +251,15 @@ const replaceLogin = (route: Core.Route, secret: string, domain: string | undefi
 
     if (!exists) return;
 
+    // Strip pre-MFA cookies and response token immediately before awaiting DB/email calls
+    // so an exception in revocation cannot leak an unverified session on the error response.
+    ctx.res.removeHeader('set-cookie');
+    ctx.body.data = { data: {}, error: null };
+
     await revokePreMfaSession(userId, sessionId);
     await sendLoginEmailOtpIfNeeded(userId, exists.type);
 
-    ctx.res.removeHeader('set-cookie');
-    issueMfaCookie(ctx, {
+    await issueMfaCookie(ctx, {
       userId,
       deviceId,
       rememberMe,
@@ -250,7 +267,6 @@ const replaceLogin = (route: Core.Route, secret: string, domain: string | undefi
       secret,
       domain,
     });
-    ctx.body.data = { data: {}, error: null };
   });
 };
 
@@ -316,6 +332,11 @@ const replaceSSOLogin = (route: Core.Route, secret: string, domain: string | und
 
     if (!exists) return;
 
+    // Strip pre-MFA auth cookies immediately before awaiting DB/email calls so a downstream
+    // error cannot leave Set-Cookie: strapi_admin_refresh on the outgoing response.
+    ctx.res.removeHeader('set-cookie');
+    clearAccessCookie(ctx, domain);
+
     let deviceId: string = crypto.randomUUID();
     if (sessionId) {
       const existingSession = await strapi.db
@@ -330,10 +351,7 @@ const replaceSSOLogin = (route: Core.Route, secret: string, domain: string | und
     await revokePreMfaSession(userId, sessionId);
     await sendLoginEmailOtpIfNeeded(userId, exists.type);
 
-    ctx.res.removeHeader('set-cookie');
-    clearAccessCookie(ctx, domain);
-
-    issueMfaCookie(ctx, {
+    await issueMfaCookie(ctx, {
       userId,
       deviceId,
       rememberMe: true,
@@ -346,12 +364,28 @@ const replaceSSOLogin = (route: Core.Route, secret: string, domain: string | und
   });
 };
 
-const isStaticAdminAsset = (path: string, adminPath: string): boolean => {
-  return (
-    STATIC_ASSET_RE.test(path) ||
-    path.startsWith(`${adminPath}/@`) ||
-    path.startsWith(`${adminPath}/src/`)
-  );
+// Permits only non-API GET/HEAD static assets under the configured admin panel path.
+const isStaticAdminAsset = (
+  method: string,
+  normalizedPath: string,
+  adminPanelPath: string,
+  fromBearer: boolean
+): boolean => {
+  if (fromBearer) return false;
+  const upperMethod = method.toUpperCase();
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') return false;
+  if (!normalizedPath.startsWith(`${adminPanelPath}/`)) return false;
+
+  if (STATIC_ASSET_RE.test(normalizedPath)) return true;
+
+  if (process.env.NODE_ENV === 'development') {
+    return (
+      normalizedPath.startsWith(`${adminPanelPath}/@`) ||
+      normalizedPath.startsWith(`${adminPanelPath}/src/`)
+    );
+  }
+
+  return false;
 };
 
 /**
@@ -360,44 +394,52 @@ const isStaticAdminAsset = (path: string, adminPath: string): boolean => {
  */
 const registerMiddlewares = (server: Core.Strapi['server']) => {
   const configService = strapi.service('plugin::strapi-identity.config');
-  const adminPath = strapi.config.get<string>('admin.path') || '/admin';
+  const rawAdminPath = strapi.config.get<string>('admin.path') || '/admin';
+  const adminPanelPath = normalizePath(rawAdminPath);
   const tokenName = strapi.config.get<string>('admin.auth.cookie.name') || 'jwtToken';
   const secret = strapi.config.get<string>('admin.auth.secret');
   const domain =
     strapi.config.get<string | undefined>('admin.auth.cookie.domain') ||
     strapi.config.get<string | undefined>('admin.auth.domain');
 
-  server.use(async (ctx, next) => {
-    const rawMfaCookie = ctx.cookies.get(MFA_COOKIE_NAME);
-    const validMfaCookie = verifyMfaCookie(rawMfaCookie, secret);
+  const aiRoutes = [
+    `${ADMIN_API_PREFIX}/ai-token`,
+    `${ADMIN_API_PREFIX}/ai-usage`,
+    `${ADMIN_API_PREFIX}/ai-feature-config`,
+  ];
 
-    // If they have a valid pending MFA challenge cookie
-    if (validMfaCookie) {
+  server.use(async (ctx, next) => {
+    const normalizedPath = normalizePath(ctx.path);
+    const rawMfaCookie = ctx.cookies.get(MFA_COOKIE_NAME);
+    const parsedMfaCookie = verifyMfaCookie(rawMfaCookie, secret);
+    const hasActiveMfaChallenge =
+      parsedMfaCookie !== null &&
+      (await isMfaChallengeActive(parsedMfaCookie.jti, parsedMfaCookie.userId));
+
+    // If they have a valid, active pending MFA challenge cookie
+    if (hasActiveMfaChallenge) {
       // Redirect auth pages to MFA verification
-      if (ctx.path.startsWith(`${adminPath}/auth`)) {
+      if (
+        normalizedPath === `${adminPanelPath}/auth` ||
+        normalizedPath.startsWith(`${adminPanelPath}/auth/`)
+      ) {
         clearAccessCookie(ctx, domain);
-        ctx.redirect(`${adminPath}/strapi-identity/verify`);
+        ctx.redirect(`${rawAdminPath.replace(/\/+$/, '')}/strapi-identity/verify`);
         return;
       }
 
       // If they try to hit the ai route, pretend to 404
-      if (
-        [
-          `${adminPath}/ai-token`,
-          `${adminPath}/ai-usage`,
-          `${adminPath}/ai-feature-config`,
-        ].includes(ctx.path)
-      ) {
+      if (aiRoutes.includes(normalizedPath)) {
         ctx.status = 404;
         ctx.body = { data: null, error: { status: 404, message: 'Not Found' } };
         return;
       }
     }
 
-    // If they don't have a valid MFA cookie and try to hit the verify page, redirect to admin root
-    if (!validMfaCookie && ctx.path === `${adminPath}/strapi-identity/verify`) {
+    // If they don't have an active MFA challenge and try to hit the verify page, redirect to admin root
+    if (!hasActiveMfaChallenge && normalizedPath === `${adminPanelPath}/strapi-identity/verify`) {
       if (rawMfaCookie) clearMfaCookie(ctx, domain);
-      ctx.redirect(adminPath);
+      ctx.redirect(rawAdminPath);
       return;
     }
 
@@ -405,9 +447,12 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
   });
 
   server.use(async (ctx, next) => {
+    const method = ctx.method.toUpperCase();
+    const normalizedPath = normalizePath(ctx.path);
+
     // Block refresh-token exchange for enrolled users whose session never passed MFA
     // (e.g. a pre-existing session or one minted by an unintercepted auth provider).
-    if (ctx.method === 'POST' && ctx.path === `${adminPath}/access-token`) {
+    if (method === 'POST' && normalizedPath === `${ADMIN_API_PREFIX}/access-token`) {
       const refreshCookie = ctx.cookies.get('strapi_admin_refresh');
       if (refreshCookie) {
         const config = await configService.getConfig();
@@ -427,7 +472,20 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
 
           if (validation?.isValid && validation.userId) {
             const refreshUserId = String(validation.userId);
-            const enrolled = await configService.isUserEnrolled(refreshUserId);
+            let enrolled: boolean;
+            try {
+              enrolled = await configService.isUserEnrolled(refreshUserId);
+            } catch (error) {
+              strapi.log.error(
+                '[strapi-identity] Failed to check MFA enrollment during refresh token exchange',
+                error
+              );
+              ctx.status = 503;
+              ctx.body = {
+                error: { status: 503, message: 'MFA verification temporarily unavailable.' },
+              };
+              return;
+            }
             if (enrolled) {
               const verified = await configService.isSessionMfaVerified(
                 refreshUserId,
@@ -487,7 +545,15 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
       return;
     }
 
-    const userEnabled = await configService.isUserEnrolled(userId);
+    let userEnabled: boolean;
+    try {
+      userEnabled = await configService.isUserEnrolled(userId);
+    } catch (error) {
+      strapi.log.error('[strapi-identity] Failed to check MFA enrollment status', error);
+      ctx.status = 503;
+      ctx.body = { error: { status: 503, message: 'MFA verification temporarily unavailable.' } };
+      return;
+    }
 
     // User is enrolled in MFA: verify that THIS session completed MFA (both when enforce is on and off).
     if (userEnabled) {
@@ -495,7 +561,7 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
         const sessionVerified = await configService.isSessionMfaVerified(userId, sessionId);
         if (!sessionVerified) {
           // Always let the caller sign out to clear an unverified session
-          if (ctx.method === 'POST' && ctx.path === `${adminPath}/logout`) {
+          if (method === 'POST' && normalizedPath === `${ADMIN_API_PREFIX}/logout`) {
             await next();
             return;
           }
@@ -508,15 +574,20 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
         const sessionState = await configService.getAdminSessionMfaState(userId, sessionId);
         if (sessionState === 'unverified') {
           const isAuthOrAsset =
-            ctx.path.startsWith(`${adminPath}/auth`) ||
-            ctx.path === `${adminPath}/strapi-identity/verify` ||
-            ctx.path === `${adminPath}/init` ||
-            isStaticAdminAsset(ctx.path, adminPath);
+            normalizedPath === `${adminPanelPath}/auth` ||
+            normalizedPath.startsWith(`${adminPanelPath}/auth/`) ||
+            normalizedPath === `${adminPanelPath}/strapi-identity/verify` ||
+            (method === 'GET' && normalizedPath === `${ADMIN_API_PREFIX}/init`) ||
+            isStaticAdminAsset(method, normalizedPath, adminPanelPath, fromBearer);
 
           if (!isAuthOrAsset) {
             clearAccessCookie(ctx, domain);
-            if (ctx.accepts('html') && ctx.path.startsWith(adminPath)) {
-              ctx.redirect(`${adminPath}/auth/login`);
+            if (
+              ctx.accepts('html') &&
+              (normalizedPath === adminPanelPath ||
+                normalizedPath.startsWith(`${adminPanelPath}/`))
+            ) {
+              ctx.redirect(`${rawAdminPath.replace(/\/+$/, '')}/auth/login`);
               return;
             }
             ctx.status = 403;
@@ -527,8 +598,8 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
       }
 
       // Verified enrolled user trying to visit the enrollment page → send them to the admin root
-      if (ctx.path === `${adminPath}/strapi-identity/enforced`) {
-        ctx.redirect(adminPath);
+      if (normalizedPath === `${adminPanelPath}/strapi-identity/enforced`) {
+        ctx.redirect(rawAdminPath);
         return;
       }
 
@@ -551,29 +622,36 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
     }
 
     // User is logged in, enforce is on, and MFA is not set up.
-    // Allow only the paths required to load the enforced page and set up MFA.
-    const allowedPaths = [
-      `${adminPath}/strapi-identity/enforced`,
-      `${adminPath}/init`,
-      `${adminPath}/users/me`,
-      `${adminPath}/access-token`,
-      `${adminPath}/logout`,
-      '/strapi-identity/status',
-      '/strapi-identity/options',
-      '/strapi-identity/config/enabled',
-      '/strapi-identity/enable',
-      '/strapi-identity/setup',
-      '/strapi-identity/enable-email',
-      '/strapi-identity/setup-email',
+    // Allow only the exact [method, path] pairs required to load the enforced page and set up MFA
+    // (notably blocking PUT /admin/users/me so email/password cannot be mutated before enrollment).
+    const allowedEndpoints: ReadonlyArray<readonly [string, string]> = [
+      ['GET', `${adminPanelPath}/strapi-identity/enforced`],
+      ['GET', `${ADMIN_API_PREFIX}/init`],
+      ['GET', `${ADMIN_API_PREFIX}/users/me`],
+      ['POST', `${ADMIN_API_PREFIX}/access-token`],
+      ['POST', `${ADMIN_API_PREFIX}/logout`],
+      ['GET', '/strapi-identity/status'],
+      ['GET', '/strapi-identity/options'],
+      ['GET', '/strapi-identity/config/enabled'],
+      ['POST', '/strapi-identity/enable'],
+      ['POST', '/strapi-identity/setup'],
+      ['POST', '/strapi-identity/enable-email'],
+      ['POST', '/strapi-identity/setup-email'],
     ];
 
     const isAllowed =
-      allowedPaths.includes(ctx.path) || isStaticAdminAsset(ctx.path, adminPath);
+      allowedEndpoints.some(
+        ([allowedMethod, allowedPath]) => method === allowedMethod && normalizedPath === allowedPath
+      ) || isStaticAdminAsset(method, normalizedPath, adminPanelPath, fromBearer);
 
     if (!isAllowed) {
       // HTML navigation → redirect to the enforced page (API clients using a bearer token get the 403)
-      if (!fromBearer && ctx.accepts('html') && ctx.path.startsWith(adminPath)) {
-        ctx.redirect(`${adminPath}/strapi-identity/enforced`);
+      if (
+        !fromBearer &&
+        ctx.accepts('html') &&
+        (normalizedPath === adminPanelPath || normalizedPath.startsWith(`${adminPanelPath}/`))
+      ) {
+        ctx.redirect(`${rawAdminPath.replace(/\/+$/, '')}/strapi-identity/enforced`);
         return;
       }
 

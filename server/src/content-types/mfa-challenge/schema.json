@@ -1,0 +1,45 @@
+{
+  "kind": "collectionType",
+  "collectionName": "mfa-challenges",
+  "info": {
+    "singularName": "mfa-challenge",
+    "pluralName": "mfa-challenges",
+    "displayName": "MFA Challenge"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "attributes": {
+    "jti": {
+      "type": "string",
+      "unique": true,
+      "required": true,
+      "private": true
+    },
+    "admin_user": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "admin::user"
+    },
+    "mfa_type": {
+      "type": "string",
+      "required": true
+    },
+    "expires_at": {
+      "type": "biginteger",
+      "required": true
+    },
+    "consumed": {
+      "type": "boolean",
+      "default": false
+    }
+  }
+}

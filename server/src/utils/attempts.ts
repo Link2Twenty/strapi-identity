@@ -6,7 +6,11 @@
  * same count and slip past the limit.
  */
 
-type UID = 'plugin::strapi-identity.mfa-token' | 'plugin::strapi-identity.email-otp';
+type UID =
+  | 'plugin::strapi-identity.mfa-token'
+  | 'plugin::strapi-identity.mfa-temp'
+  | 'plugin::strapi-identity.email-otp'
+  | 'plugin::strapi-identity.mfa-challenge';
 
 /** Maximum failed checks per user before the account's MFA checks are locked */
 export const MFA_MAX_FAILURES = 5;
@@ -76,6 +80,29 @@ export const claimTimeStep = async (tokenId: number | string, step: number) => {
     .update({ [column]: step });
 
   return Number(updated) > 0;
+};
+
+// Atomically consumes a server-side MFA challenge row so each challenge JWT can mint at most one session.
+export const claimMfaChallengeConsumption = async (
+  jti: string,
+  nowMs: number = Date.now()
+): Promise<boolean> => {
+  const knex = strapi.db.connection;
+  const { table, columns } = names('plugin::strapi-identity.mfa-challenge', [
+    'jti',
+    'consumed',
+    'expires_at',
+  ]);
+
+  const updated = await knex(table)
+    .where(columns.jti, jti)
+    .andWhere(columns.expires_at, '>', nowMs)
+    .andWhere((qb: { where: (c: string, v: unknown) => { orWhereNull: (c: string) => void } }) => {
+      qb.where(columns.consumed, false).orWhereNull(columns.consumed);
+    })
+    .update({ [columns.consumed]: true });
+
+  return Number(updated) === 1;
 };
 
 export type AttemptResult = 'valid' | 'invalid' | 'locked';
