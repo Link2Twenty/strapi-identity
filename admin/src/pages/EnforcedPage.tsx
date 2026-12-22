@@ -63,9 +63,9 @@ const EnforcedPage = () => {
 
     (async () => {
       try {
-        const [statusRes, configRes, meRes] = await Promise.all([
+        const [statusRes, optionsRes, meRes] = await Promise.all([
           get<{ data?: { status?: string } }>('/strapi-identity/status', { signal: ac.signal }),
-          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/config', {
+          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/options', {
             signal: ac.signal,
           }),
           get<{ data?: { email?: string } }>(`${adminPath}/users/me`, { signal: ac.signal }),
@@ -76,7 +76,7 @@ const EnforcedPage = () => {
           return;
         }
 
-        setEmailConfigured(!!configRes.data.data?.email_enabled);
+        setEmailConfigured(!!optionsRes.data.data?.email_enabled);
         setUserEmail(meRes.data.data?.email || '');
         setLoading(false);
       } catch (error) {

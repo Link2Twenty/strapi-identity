@@ -47,6 +47,18 @@ export const getConfig = async () => {
   return configDocument.findFirst({ fields }).then((config) => _config(config));
 };
 
+// Returns only the non-sensitive MFA feature flags needed by any authenticated admin
+// during mandatory enrollment and profile management, without requiring settings.read.
+export const getPublicOptions = async () => {
+  const config = await getConfig();
+
+  return {
+    enabled: Boolean(config.enabled),
+    enforce: Boolean(config.enforce),
+    email_enabled: Boolean(config.email_enabled),
+  };
+};
+
 /**
  * Error thrown when a config update contains a field with the wrong type
  */

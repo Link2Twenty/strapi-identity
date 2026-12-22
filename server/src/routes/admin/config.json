@@ -11,6 +11,16 @@
   },
   {
     "method": "GET",
+    "path": "/options",
+    "handler": "config.getOptions",
+    "info": { "apiName": "getOptions", "pluginName": "strapi-identity", "type": "content-api" },
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
+  },
+  {
+    "method": "GET",
     "path": "/config",
     "handler": "config.getConfig",
     "info": { "apiName": "getConfig", "pluginName": "strapi-identity", "type": "content-api" },

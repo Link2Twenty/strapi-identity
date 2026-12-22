@@ -18,6 +18,19 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
       ctx.body = { data: null, error: 'Server Error' };
     }
   },
+  async getOptions(ctx) {
+    try {
+      const options = await strapi.service('plugin::strapi-identity.config').getPublicOptions();
+
+      ctx.status = 200;
+      ctx.body = { data: options, error: null };
+    } catch (error) {
+      strapi.log.error('Error getting Strapi Identity options');
+
+      ctx.status = 500;
+      ctx.body = { data: null, error: 'Server Error' };
+    }
+  },
   async getConfig(ctx) {
     try {
       const config = await strapi.service('plugin::strapi-identity.config').getConfig();

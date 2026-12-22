@@ -194,13 +194,13 @@ const ProfileToggle = () => {
       const token = getToken();
 
       try {
-        const [statusRes, enabledRes, meRes] = await Promise.all([
+        const [statusRes, optionsRes, meRes] = await Promise.all([
           fetch('/strapi-identity/status', {
             method: 'GET',
             headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
             signal: ac.signal,
           }),
-          fetch('/strapi-identity/config/enabled', {
+          fetch('/strapi-identity/options', {
             method: 'GET',
             headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
             signal: ac.signal,
@@ -213,7 +213,7 @@ const ProfileToggle = () => {
         ]);
 
         const statusBody = await statusRes.json();
-        const enabledBody = await enabledRes.json();
+        const optionsBody = await optionsRes.json();
 
         if (!statusRes.ok) {
           throw new Error(
@@ -221,30 +221,20 @@ const ProfileToggle = () => {
           );
         }
 
-        if (!enabledRes.ok) {
+        if (!optionsRes.ok) {
           throw new Error(
-            `${enabledRes.status} - ${enabledBody.error || 'Failed to get MFA config'}`
+            `${optionsRes.status} - ${optionsBody.error || 'Failed to get MFA options'}`
           );
         }
 
-        setMfaEnabled(enabledBody.data);
+        setMfaEnabled(!!optionsBody.data?.enabled);
+        setEmailConfigured(!!optionsBody.data?.email_enabled);
         setEnabled(statusBody.data?.status || null);
         setMfaType(statusBody.data?.type || null);
 
         if (meRes.ok) {
           const meBody = await meRes.json();
           setUserEmail(meBody.data?.email || '');
-
-          // Determine if email OTP is configured by checking the config
-          const configRes = await fetch('/strapi-identity/config', {
-            method: 'GET',
-            headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-            signal: ac.signal,
-          });
-          if (configRes.ok) {
-            const configBody = await configRes.json();
-            setEmailConfigured(!!configBody.data?.email_enabled);
-          }
         }
       } catch (error) {
         if ((error as Error).name === 'AbortError') return;
