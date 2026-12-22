@@ -45,6 +45,8 @@
     "watch": "strapi-plugin watch",
     "watch:link": "strapi-plugin watch:link",
     "verify": "strapi-plugin verify",
+    "test": "node --test tests/critical-security.test.mjs",
+    "test:integration": "node --test tests/integration-security.test.mjs",
     "test:ts:front": "run -T tsc -p admin/tsconfig.json",
     "test:ts:back": "run -T tsc -p server/tsconfig.json",
     "postversion": "git push && git push --tags"
