@@ -25,14 +25,20 @@
     "path": "/enable",
     "handler": "controller.enable",
     "info": { "apiName": "enable", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
   },
   {
     "method": "POST",
     "path": "/setup",
     "handler": "controller.setup",
     "info": { "apiName": "setup", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
   },
   {
     "method": "POST",
@@ -40,6 +46,8 @@
     "handler": "controller.disable",
     "info": { "apiName": "disable", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
       "middlewares": ["admin::rateLimit"]
     }
   },
@@ -48,7 +56,10 @@
     "path": "/status",
     "handler": "controller.checkStatus",
     "info": { "apiName": "checkStatus", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
   },
   {
     "method": "POST",
@@ -71,6 +82,8 @@
     "handler": "controller.enableEmail",
     "info": { "apiName": "enableEmail", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
       "middlewares": ["admin::rateLimit"]
     }
   },
@@ -79,7 +92,10 @@
     "path": "/setup-email",
     "handler": "controller.setupEmail",
     "info": { "apiName": "setupEmail", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
   },
   {
     "method": "POST",
@@ -91,6 +107,8 @@
       "type": "content-api"
     },
     "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
       "middlewares": ["admin::rateLimit"]
     }
   }
