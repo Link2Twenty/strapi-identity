@@ -1,0 +1,33 @@
+{
+  "password": "Password123!",
+  "users": [
+    {
+      "firstname": "Ada",
+      "lastname": "Admin",
+      "email": "admin@example.com",
+      "role": "strapi-super-admin"
+    },
+    {
+      "firstname": "Mo",
+      "lastname": "Enrolled",
+      "email": "mfa@example.com",
+      "role": "strapi-editor",
+      "totpSecret": "PLAYGROUNDPLAYGROUNDPLAYGROUNDAA",
+      "recoveryCodes": ["recover1", "recover2", "recover3", "recover4"]
+    },
+    {
+      "firstname": "Lou",
+      "lastname": "Lostphone",
+      "email": "lostphone@example.com",
+      "role": "strapi-editor",
+      "totpSecret": "LOSTPHONELOSTPHONELOSTPHONELOSTP",
+      "recoveryCodes": []
+    },
+    {
+      "firstname": "Al",
+      "lastname": "Author",
+      "email": "author@example.com",
+      "role": "strapi-author"
+    }
+  ]
+}
