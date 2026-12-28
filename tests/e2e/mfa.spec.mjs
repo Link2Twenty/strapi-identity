@@ -1,0 +1,84 @@
+import fs from 'node:fs';
+import { expect, test } from '@playwright/test';
+import { Secret, TOTP } from 'otpauth';
+
+const { password, users } = JSON.parse(
+  fs.readFileSync(new URL('../../playground/src/seed.json', import.meta.url), 'utf8')
+);
+const seededUser = (email) => users.find((user) => user.email === email);
+const totpCode = (secret) => new TOTP({ secret: Secret.fromBase32(secret) }).generate();
+
+const login = async (page, email) => {
+  await page.goto('/admin/auth/login');
+  await page.getByLabel(/^Email/).fill(email);
+  await page.getByLabel(/^Password/).fill(password);
+  await page.getByRole('button', { name: 'Login' }).click();
+};
+
+const expectDashboard = (page) => expect(page).toHaveURL(/\/admin\/?$/);
+
+test('asks enrolled users for a code when they log in', async ({ page }) => {
+  const user = seededUser('mfa@example.com');
+  await login(page, user.email);
+
+  await expect(page.getByRole('heading', { name: 'Verify Your Identity' })).toBeVisible();
+  await page.locator('input[name="code"]').fill('000000');
+  await page.getByRole('button', { name: 'Submit Code' }).click();
+  await expect(page.getByText('Invalid code. Please try again.')).toBeVisible();
+  await expect(page.locator('input[name="code"]')).toHaveValue('');
+
+  await page.locator('input[name="code"]').fill(totpCode(user.totpSecret));
+  await page.getByRole('button', { name: 'Submit Code' }).click();
+  await expectDashboard(page);
+});
+
+test('accepts a recovery code instead of an authenticator code', async ({ page }) => {
+  const user = seededUser('mfa@example.com');
+  await login(page, user.email);
+
+  await page.getByRole('button', { name: 'Use recovery code' }).click();
+  await page.locator('input[name="code"]').fill(user.recoveryCodes[0]);
+  await page.getByRole('button', { name: 'Submit Code' }).click();
+  await expectDashboard(page);
+});
+
+test('sets up an authenticator app from the profile page', async ({ page }) => {
+  await login(page, 'author@example.com');
+  await expectDashboard(page);
+  await page.goto('/admin/me');
+
+  await expect(page.getByRole('heading', { name: 'Two-Factor Authentication' })).toBeVisible();
+  const toggle = page.getByLabel('Enable Two-Factor Authentication');
+  await expect(toggle).not.toBeChecked();
+  await toggle.click({ force: true });
+
+  const dialog = page.getByRole('dialog');
+  const secret = await dialog.getByText(/^[A-Z2-7]{32}$/).textContent();
+  await dialog.locator('input[name="otp"]').fill(totpCode(secret));
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+
+  await expect(dialog.getByText('Please save the following recovery codes')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+  await expect(toggle).toBeChecked();
+});
+
+test("resets another user's MFA from their settings page", async ({ page }) => {
+  const user = seededUser('lostphone@example.com');
+  await login(page, 'admin@example.com');
+  await expectDashboard(page);
+  await page.goto('/admin/settings/users');
+  await page.getByRole('gridcell', { name: user.email }).click();
+
+  await expect(page.getByRole('heading', { name: 'Two-Factor Authentication' })).toBeVisible();
+  const reset = page.getByRole('button', { name: 'Reset', exact: true });
+  await expect(reset).toBeEnabled();
+  await reset.click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Confirm' }).click();
+  await expect(reset).toBeDisabled();
+
+  // Without MFA, the password is enough
+  await page.context().clearCookies();
+  await page.evaluate(() => localStorage.clear());
+  await login(page, user.email);
+  await expectDashboard(page);
+});

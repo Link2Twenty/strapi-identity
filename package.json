@@ -59,6 +59,8 @@
     "test": "node --test \"tests/unit/*.test.mjs\"",
     "pretest:integration": "node scripts/prepare-tests.mjs --playground",
     "test:integration": "node --test \"tests/integration/*.test.mjs\"",
+    "pretest:e2e": "node scripts/prepare-tests.mjs --playground && playwright install chromium && npm run playground:build",
+    "test:e2e": "playwright test",
     "playground:link": "node scripts/link-playground.mjs",
     "playground:build": "npm --prefix playground run build",
     "playground:reset": "node scripts/reset-playground.mjs",
