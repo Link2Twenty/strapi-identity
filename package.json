@@ -42,13 +42,17 @@
   ],
   "scripts": {
     "build": "strapi-plugin build",
+    "dev": "node scripts/dev.mjs",
     "watch": "strapi-plugin watch",
     "watch:link": "strapi-plugin watch:link",
     "verify": "strapi-plugin verify",
     "test": "node --test tests/critical-security.test.mjs",
+    "pretest:integration": "yalc push --changed",
     "test:integration": "node --test tests/integration-security.test.mjs",
-    "test:ts:front": "run -T tsc -p admin/tsconfig.json",
-    "test:ts:back": "run -T tsc -p server/tsconfig.json",
+    "test:ts:front": "tsc --noEmit -p admin/tsconfig.json",
+    "test:ts:back": "tsc --noEmit -p server/tsconfig.json",
+    "playground:link": "npm run build && yalc publish && cd playground && yalc add strapi-identity && yalc link strapi-identity && npm install --prefer-offline --no-audit --no-fund",
+    "playground:build": "npm --prefix playground run build",
     "postversion": "git push && git push --tags"
   },
   "dependencies": {
@@ -69,7 +73,8 @@
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "prettier": "^3.10.3",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "yalc": "^1.0.0-pre.53"
   },
   "peerDependencies": {
     "@strapi/design-system": "^2.1.2",

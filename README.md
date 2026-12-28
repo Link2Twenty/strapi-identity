@@ -167,6 +167,36 @@ Administrators with both the plugin's `settings.update` permission and Strapi's 
 4. If MFA is enabled for that user, click the **Reset** button.
    - This will disable 2FA for the user and sign them out everywhere, allowing them to log in with just their password and set up MFA again.
 
+## Development
+
+The `playground` folder is a small Strapi app for developing and testing the plugin. It installs the plugin from a local [yalc](https://github.com/wclr/yalc) package, so it runs the same files that get published to npm.
+
+You need Node.js 22 or 24. From the root of this repository, run:
+
+```bash
+npm install
+npm run dev
+```
+
+The first run sets up the playground, which takes a minute or so. Strapi then starts on http://localhost:1337/admin, and the plugin is rebuilt whenever you change its source:
+
+- **Server changes** restart Strapi.
+- **Admin changes** reload the page in your browser.
+
+To use another port, change `PORT` in `playground/.env`. The playground sends email to `127.0.0.1:1025`, so run a local mail catcher such as [Mailpit](https://mailpit.axllent.org) to read email passcodes.
+
+### Tests
+
+Tests run against the built plugin, so rebuild after changing the source. GitHub Actions also runs them, along with type checks, on every pull request and every push to `main`.
+
+| Command                                     | What it does                                                            |
+| ------------------------------------------- | ----------------------------------------------------------------------- |
+| `npm run build && npm test`                 | Runs the unit tests with a mocked Strapi.                               |
+| `npm run build && npm run test:integration` | Starts the playground with a temporary database and tests it over HTTP. |
+| `npm run playground:build`                  | Builds the playground's admin panel with the plugin installed.          |
+
+Before running the integration tests for the first time, or after changing the plugin's dependencies, run `npm run playground:link`. `npm run dev` does this for you.
+
 ## Roadmap & Status
 
 Below is the implementation status of planned features.
