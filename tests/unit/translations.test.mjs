@@ -7,14 +7,9 @@ import { fileURLToPath } from 'node:url';
 const adminSrc = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../admin/src');
 const translationsDir = path.join(adminSrc, 'translations');
 
-// English text that still needs translating, so other locales show it in English. Remove a key from
-// this list once every locale has it.
-const UNTRANSLATED = [
-  'profile.totp_disabled_hint',
-  'settings.email_enabled_hint',
-  'settings.email_title',
-  'settings.email_warning',
-];
+// Keys that so far only have English text, which other locales show until they are translated.
+// Remove a key from this list once every locale has it.
+const UNTRANSLATED = [];
 
 const readLocale = (file) => JSON.parse(fs.readFileSync(path.join(translationsDir, file), 'utf8'));
 const placeholders = (message) => (message.match(/\{\w+\}/g) ?? []).sort();

@@ -8,6 +8,7 @@ Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [
 
 - The verification page clears the code field after a wrong code, so you can type the next one straight away.
 - "Reset" and "Are you sure?" now use Strapi's own translations instead of always showing in English.
+- The email settings and the hint for turning on an authenticator app are translated into every supported language.
 
 ## 0.9.0 - 2026-12-28
 
