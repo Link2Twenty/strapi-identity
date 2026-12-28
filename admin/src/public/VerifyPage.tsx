@@ -48,8 +48,9 @@ const Wrapper = styled(Box)`
 
 const LocaleToggle = () => {
   const { formatMessage, locale } = useIntl();
-  const localeNames: Record<string, string> = useSelector(
-    (state: any) => state.admin_app.language.localeNames
+  const localeNames = useSelector(
+    (state: { admin_app: { language: { localeNames: Record<string, string> } } }) =>
+      state.admin_app.language.localeNames
   );
   const dispatch = useDispatch();
 
@@ -144,7 +145,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
       const { token, rememberMe } = data.data;
       setVerified(true);
       dispatch({ type: 'admin/login', payload: { token, persist: rememberMe } });
-    } catch (error) {
+    } catch {
       setError(
         formatMessage({
           id: getTranslation('verify_page.error'),
@@ -189,6 +190,8 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
     })();
 
     return () => ac.abort();
+    // Only on mount: running again once the user is verified would clear their new token
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleResend = async () => {
@@ -208,7 +211,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
       }
 
       setResendSuccess(true);
-    } catch (err) {
+    } catch {
       setError(
         formatMessage({
           id: getTranslation('verify_page.resend_error'),

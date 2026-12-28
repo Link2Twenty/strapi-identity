@@ -147,7 +147,7 @@ export default function SettingsPage() {
   const handleSubmit = async (
     event:
       | React.FormEvent<HTMLFormElement>
-      | { preventDefault?: () => {}; currentTarget: HTMLFormElement },
+      | { preventDefault?: () => void; currentTarget: HTMLFormElement },
     confirmed?: boolean
   ) => {
     event?.preventDefault?.();
@@ -254,6 +254,8 @@ export default function SettingsPage() {
     })();
 
     return () => ac.abort();
+    // Only on mount: fetching again would replace unsaved changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (isLoading) {
@@ -546,7 +548,7 @@ export default function SettingsPage() {
         onCancel={() => setShowEmailWarning(false)}
         onConfirm={() => {
           setShowEmailWarning(false);
-          formRef.current && handleSubmit({ currentTarget: formRef.current }, true);
+          if (formRef.current) handleSubmit({ currentTarget: formRef.current }, true);
         }}
       >
         <Typography variant="omega" textAlign="center">
@@ -568,7 +570,7 @@ export default function SettingsPage() {
         onCancel={() => setShowWarning(false)}
         onConfirm={() => {
           setShowWarning(false);
-          formRef.current && handleSubmit({ currentTarget: formRef.current }, true);
+          if (formRef.current) handleSubmit({ currentTarget: formRef.current }, true);
         }}
       >
         <Typography variant="omega" textAlign="center">

@@ -30,7 +30,7 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: enabled, error: null };
-    } catch (error) {
+    } catch {
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to check if 2FA is enabled for user' };
     }
@@ -84,7 +84,7 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: true, error: null };
-    } catch (error) {
+    } catch {
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to reset 2FA for user' };
     }

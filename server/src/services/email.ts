@@ -2,8 +2,8 @@ import type strapiEmail from '@strapi/email/strapi-server';
 
 type StrapiEmailService = ReturnType<typeof strapiEmail.services.email>;
 
-// eslint-disable-next-line no-control-regex
 const stripHeaderControlChars = (value: string): string =>
+  // eslint-disable-next-line no-control-regex
   value.replace(/[\r\n\x00-\x1F\x7F]+/g, ' ').trim();
 
 // Formats an RFC 5322 sender address with a quoted display name so delimiters like `<`, `>`,

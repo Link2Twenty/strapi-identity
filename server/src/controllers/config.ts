@@ -11,7 +11,7 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: enabled, error: null };
-    } catch (error) {
+    } catch {
       strapi.log.error('Error checking if Strapi Identity is enabled');
 
       ctx.status = 500;
@@ -24,7 +24,7 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: options, error: null };
-    } catch (error) {
+    } catch {
       strapi.log.error('Error getting Strapi Identity options');
 
       ctx.status = 500;
@@ -37,7 +37,7 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: config, error: null };
-    } catch (error) {
+    } catch {
       strapi.log.error('Error getting config');
 
       ctx.status = 500;
