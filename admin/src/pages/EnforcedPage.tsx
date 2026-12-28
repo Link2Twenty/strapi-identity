@@ -63,9 +63,9 @@ const EnforcedPage = () => {
 
     (async () => {
       try {
-        const [statusRes, configRes, meRes] = await Promise.all([
+        const [statusRes, optionsRes, meRes] = await Promise.all([
           get<{ data?: { status?: string } }>('/strapi-identity/status', { signal: ac.signal }),
-          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/config', {
+          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/options', {
             signal: ac.signal,
           }),
           get<{ data?: { email?: string } }>(`${adminPath}/users/me`, { signal: ac.signal }),
@@ -76,7 +76,7 @@ const EnforcedPage = () => {
           return;
         }
 
-        setEmailConfigured(!!configRes.data.data?.email_enabled);
+        setEmailConfigured(!!optionsRes.data.data?.email_enabled);
         setUserEmail(meRes.data.data?.email || '');
         setLoading(false);
       } catch (error) {
@@ -152,11 +152,23 @@ const EnforcedPage = () => {
     }
   };
 
-  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown)
+  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown),
+  // otherwise delete any abandoned temporary TOTP secret on the server.
   const handleCloseTOTP = () => {
     if (passcodes) {
       window.location.replace(adminPath);
       return;
+    }
+
+    if (secret || uri) {
+      const token = getToken();
+      if (token) {
+        void fetch('/strapi-identity/enable', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify({ enable: false }),
+        }).catch(() => {});
+      }
     }
 
     setTotpModalOpen(false);

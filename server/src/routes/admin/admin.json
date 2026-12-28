@@ -5,11 +5,13 @@
     "handler": "admin.isEnabled",
     "info": { "apiName": "isEnabled", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
       "policies": [
         "admin::isAuthenticatedAdmin",
+        "is-interactive-admin",
         {
           "name": "admin::hasPermissions",
-          "config": { "actions": ["plugin::strapi-identity.settings.read"] }
+          "config": { "actions": ["plugin::strapi-identity.settings.read", "admin::users.read"] }
         }
       ]
     }
@@ -20,11 +22,13 @@
     "handler": "admin.reset",
     "info": { "apiName": "reset", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
+      "auth": { "strategies": ["admin"] },
       "policies": [
         "admin::isAuthenticatedAdmin",
+        "is-interactive-admin",
         {
           "name": "admin::hasPermissions",
-          "config": { "actions": ["plugin::strapi-identity.settings.update"] }
+          "config": { "actions": ["plugin::strapi-identity.settings.update", "admin::users.update"] }
         }
       ]
     }

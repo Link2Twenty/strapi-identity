@@ -6,7 +6,11 @@
  * same count and slip past the limit.
  */
 
-type UID = 'plugin::strapi-identity.mfa-token' | 'plugin::strapi-identity.email-otp';
+type UID =
+  | 'plugin::strapi-identity.mfa-token'
+  | 'plugin::strapi-identity.mfa-temp'
+  | 'plugin::strapi-identity.email-otp'
+  | 'plugin::strapi-identity.mfa-challenge';
 
 /** Maximum failed checks per user before the account's MFA checks are locked */
 export const MFA_MAX_FAILURES = 5;
@@ -76,6 +80,72 @@ export const claimTimeStep = async (tokenId: number | string, step: number) => {
     .update({ [column]: step });
 
   return Number(updated) > 0;
+};
+
+// Atomically marks a single-use Email OTP row as consumed so concurrent requests holding
+// the same valid OTP cannot replay it before deletion completes.
+export const claimEmailOtpConsumption = async (otpId: number | string): Promise<boolean> => {
+  const knex = strapi.db.connection;
+  const { table, columns } = names('plugin::strapi-identity.email-otp', ['consumed']);
+  const col = columns.consumed;
+
+  const updated = await knex(table)
+    .where('id', otpId)
+    .andWhere((qb: { where: (c: string, v: unknown) => { orWhereNull: (c: string) => void } }) => {
+      qb.where(col, false).orWhereNull(col);
+    })
+    .update({ [col]: true });
+
+  return Number(updated) === 1;
+};
+
+// Atomically updates recovery_codes using compare-and-swap on recovery_version so concurrent
+// requests cannot replay the same recovery code or clobber another code's removal.
+export const casRecoveryCodes = async (
+  tokenId: number | string,
+  expectedVersion: number,
+  nextCodes: string[]
+): Promise<boolean> => {
+  const knex = strapi.db.connection;
+  const { table, columns } = names('plugin::strapi-identity.mfa-token', [
+    'recovery_codes',
+    'recovery_version',
+  ]);
+  const codesCol = columns.recovery_codes;
+  const versionCol = columns.recovery_version;
+
+  const updated = await knex(table)
+    .where('id', tokenId)
+    .andWhere(knex.raw('COALESCE(??, 0) = ?', [versionCol, expectedVersion]))
+    .update({
+      [codesCol]: JSON.stringify(nextCodes),
+      [versionCol]: expectedVersion + 1,
+    });
+
+  return Number(updated) === 1;
+};
+
+// Atomically consumes a server-side MFA challenge row so each challenge JWT can mint at most one session.
+export const claimMfaChallengeConsumption = async (
+  jti: string,
+  nowMs: number = Date.now()
+): Promise<boolean> => {
+  const knex = strapi.db.connection;
+  const { table, columns } = names('plugin::strapi-identity.mfa-challenge', [
+    'jti',
+    'consumed',
+    'expires_at',
+  ]);
+
+  const updated = await knex(table)
+    .where(columns.jti, jti)
+    .andWhere(columns.expires_at, '>', nowMs)
+    .andWhere((qb: { where: (c: string, v: unknown) => { orWhereNull: (c: string) => void } }) => {
+      qb.where(columns.consumed, false).orWhereNull(columns.consumed);
+    })
+    .update({ [columns.consumed]: true });
+
+  return Number(updated) === 1;
 };
 
 export type AttemptResult = 'valid' | 'invalid' | 'locked';

@@ -1,3 +1,6 @@
+import { assertRequiredAuthRoutesIntercepted } from './utils/route-guard';
+import { hasPrimaryEncryptionKey } from './utils/secret-crypto';
+
 import type { Plugin } from '@strapi/types';
 
 const defaultConfig = {
@@ -63,6 +66,22 @@ const defaultConfig = {
 };
 
 const bootstrap: Plugin.LoadedPlugin['bootstrap'] = async ({ strapi }) => {
+  // Fail closed at startup if Strapi's session manager or required auth routes are missing
+  if (!strapi.sessionManager) {
+    const message =
+      '[strapi-identity] Strapi sessionManager is unavailable; refusing to start without session-bound MFA support.';
+    strapi.log.error(message);
+    throw new Error(message);
+  }
+
+  assertRequiredAuthRoutesIntercepted(strapi);
+
+  if (!hasPrimaryEncryptionKey()) {
+    strapi.log.warn(
+      '[strapi-identity] admin.secrets.encryptionKey is not configured; falling back to HKDF key derivation from admin.auth.secret for TOTP secret encryption. Set ENCRYPTION_KEY for dedicated key separation.'
+    );
+  }
+
   const config = strapi.documents('plugin::strapi-identity.strapi-identity-config');
   const existingConfig = await config.count({});
 

@@ -1,7 +1,19 @@
-import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { TOTP } from 'otpauth';
 
 import { isCodeShaped } from '../utils/attempts';
+import {
+  consumeMfaChallenge,
+  isMfaChallengeActive,
+  revokeUserMfaChallenges,
+} from '../utils/mfa-challenge';
+import {
+  clearMfaCookie,
+  MFA_COOKIE_NAME,
+  resolveAdminCookieSecure,
+  resolveAdminRefreshCookiePath,
+  verifyMfaCookie,
+} from '../utils/mfa-cookie';
 
 // Types
 import type { Plugin } from '@strapi/types';
@@ -13,24 +25,14 @@ import type { Secret } from 'otpauth';
  * @returns the cookie options to use when setting the refresh token cookie
  */
 const getRefreshCookieOptions = (secureRequest?: boolean) => {
-  const configuredSecure = strapi.config.get('admin.auth.cookie.secure');
-  const isProduction = process.env.NODE_ENV === 'production';
-
   const domain: string | undefined =
     strapi.config.get('admin.auth.cookie.domain') || strapi.config.get('admin.auth.domain');
-  const path: string = strapi.config.get('admin.auth.cookie.path', '/admin');
+  const path = resolveAdminRefreshCookiePath();
 
   const sameSite: boolean | 'lax' | 'strict' | 'none' =
     strapi.config.get('admin.auth.cookie.sameSite') ?? 'lax';
 
-  let isSecure: boolean;
-  if (typeof configuredSecure === 'boolean') {
-    isSecure = configuredSecure;
-  } else if (secureRequest !== undefined) {
-    isSecure = isProduction && secureRequest;
-  } else {
-    isSecure = isProduction;
-  }
+  const isSecure = resolveAdminCookieSecure(secureRequest);
 
   return {
     httpOnly: true,
@@ -98,37 +100,94 @@ const buildCookieOptionsWithExpiry = (
   return { ...base, expires: chosen, maxAge: Math.max(0, chosen.getTime() - now) };
 };
 
+// Resolves the current sessionId from Strapi's admin auth strategy (or bearer JWT fallback),
+// marks that session as MFA-verified, and revokes all other sessions for the user so
+// pre-existing unverified sessions cannot linger after MFA enrollment.
+const finalizeEnrollmentSession = async (
+  ctx: {
+    state?: { session?: { id?: unknown } };
+    request?: { headers?: { authorization?: string } };
+  },
+  userId: string
+): Promise<void> => {
+  const configService = strapi.service('plugin::strapi-identity.config');
+
+  let currentSessionId =
+    typeof ctx.state?.session?.id === 'string' && ctx.state.session.id
+      ? ctx.state.session.id
+      : undefined;
+
+  if (!currentSessionId) {
+    const authHeader = ctx.request?.headers?.authorization;
+    if (typeof authHeader === 'string') {
+      const parts = authHeader.trim().split(/\s+/);
+      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer') {
+        const resolved = await configService.resolveAdminBearerToken(parts[1]);
+        currentSessionId = resolved?.sessionId;
+      }
+    }
+  }
+
+  if (currentSessionId) {
+    const marked = await configService.markSessionMfaVerified(userId, currentSessionId);
+    if (marked) {
+      await configService.revokeOtherAdminSessions(userId, currentSessionId);
+      return;
+    }
+  }
+
+  // Fail closed: if we could not identify/mark the current session, revoke all sessions so
+  // the user must establish a fresh MFA-verified session.
+  await configService.revokeOtherAdminSessions(userId);
+};
+
 const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => ({
   async verifyInfo(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
-    const token = ctx.cookies.get('strapi_admin_mfa');
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
 
-    try {
-      const payload = jwt.verify(token, secret) as { mfaType?: string };
-
-      ctx.status = 200;
-      ctx.body = { data: { mfaType: payload.mfaType || null }, error: null };
-    } catch {
+    if (!payload || !(await isMfaChallengeActive(payload.jti, payload.userId))) {
       ctx.status = 401;
       ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
     }
+
+    ctx.status = 200;
+    ctx.body = { data: { mfaType: payload.mfaType || null }, error: null };
   },
   async verify(ctx) {
     const sessionManager = strapi.sessionManager;
     const secret = strapi.config.get<string>('admin.auth.secret');
 
-    // Get the MFA token from the cookie and verify it
-    const token = ctx.cookies.get('strapi_admin_mfa');
-    const payload = jwt.verify(token, secret) as {
-      userId: string;
-      deviceId: string;
-      rememberMe?: boolean;
-    };
+    // Verify signature, expiry, type === 'mfa', and active server-side challenge state
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
+
+    if (!payload || !(await isMfaChallengeActive(payload.jti, payload.userId))) {
+      ctx.status = 401;
+      ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
+    }
 
     // Get the code from the request body and validate it against the user's active secret and recovery codes
     const body: { code?: unknown } = ctx.request.body || {};
 
     try {
+      // Confirm the admin user is still active and not blocked before minting a session
+      const adminUser = (await strapi.db.query('admin::user').findOne({
+        where: { id: Number(payload.userId) },
+        select: ['id', 'isActive', 'blocked'],
+      })) as { id?: number | string; isActive?: boolean; blocked?: boolean } | null;
+
+      if (!adminUser || adminUser.isActive !== true || adminUser.blocked === true) {
+        await revokeUserMfaChallenges(payload.userId);
+        clearMfaCookie(ctx);
+        ctx.status = 403;
+        ctx.body = { data: null, error: 'Account is disabled or blocked' };
+        return;
+      }
+
       // Checked under the per-user failure limit, so guesses from many IPs still count against the account
       const result: 'valid' | 'invalid' | 'locked' = await strapi
         .service('plugin::strapi-identity.secret')
@@ -146,14 +205,25 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
+      // Atomically consume the server-side challenge so this cookie cannot mint more than one session
+      const consumed = await consumeMfaChallenge(payload.jti, payload.userId);
+      if (!consumed) {
+        clearMfaCookie(ctx);
+        ctx.status = 401;
+        ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+        return;
+      }
+
+      const deviceId = payload.deviceId || crypto.randomUUID();
       const { token: refreshToken, absoluteExpiresAt } = await sessionManager(
         'admin'
-      ).generateRefreshToken(payload.userId, payload.deviceId, {
+      ).generateRefreshToken(payload.userId, deviceId, {
         type: payload.rememberMe ? 'refresh' : 'session',
+        metadata: {
+          mfaVerified: true,
+          mfaVerifiedAt: new Date().toISOString(),
+        },
       });
-
-      const secure: boolean =
-        strapi.config.get('admin.auth.cookie.secure') ?? process.env.NODE_ENV === 'production';
 
       ctx.cookies.set(
         'strapi_admin_refresh',
@@ -161,14 +231,14 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         buildCookieOptionsWithExpiry(
           payload.rememberMe ? 'refresh' : 'session',
           absoluteExpiresAt,
-          secure
+          ctx.request?.secure
         )
       );
 
       const accessResult = await sessionManager('admin').generateAccessToken(refreshToken);
       const { token: accessToken } = accessResult as { token: string };
 
-      ctx.cookies.set('strapi_admin_mfa', null, { expires: new Date(0) });
+      clearMfaCookie(ctx);
 
       ctx.status = 200;
       ctx.body = {
@@ -204,7 +274,13 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         ctx.status = 200;
         ctx.body = { data: { message: 'MFA disabled' }, error: null };
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MFAAlreadyEnabledError') {
+        ctx.status = 400;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       strapi.log.error('Error enabling/disabling MFA');
 
       ctx.status = 500;
@@ -224,19 +300,26 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
     }
 
     try {
-      const isValid = await secretService.validateTempToken(user.id, body.code);
+      const matchedStep: number | null = await secretService.validateTempToken(user.id, body.code);
 
-      if (!isValid) {
+      if (matchedStep === null) {
         ctx.status = 400;
         ctx.body = { data: null, error: 'Invalid MFA code' };
         return;
       }
 
-      const codes = await secretService.setupFullSecret(user.id);
+      const codes = await secretService.setupFullSecret(user.id, matchedStep);
+      await finalizeEnrollmentSession(ctx, String(user.id));
 
       ctx.status = 200;
       ctx.body = { data: { recoveryCodes: codes }, error: null };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MFAAlreadyEnabledError') {
+        ctx.status = 400;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       ctx.status = 500;
       ctx.body = { error: 'Failed to setup MFA' };
     }
@@ -310,12 +393,18 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
-      const otp = await secretService.generateEmailOTP(user.id, 'setup');
+      const otp = await secretService.generateEmailOTP(user.id, 'setup', { enforceCooldown: true });
       await emailService.send(user.email, otp);
 
       ctx.status = 200;
       ctx.body = { data: { message: 'Verification email sent' }, error: null };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'EmailOTPCooldownError') {
+        ctx.status = 429;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       strapi.log.error('Error initiating email MFA setup');
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to initiate email MFA setup' };
@@ -325,6 +414,7 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
     const user = ctx.state.user;
     const body: { code: string } = ctx.request.body;
     const secretService = strapi.service('plugin::strapi-identity.secret');
+    const configService = strapi.service('plugin::strapi-identity.config');
 
     if (!isCodeShaped(body?.code)) {
       ctx.status = 400;
@@ -333,6 +423,23 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
     }
 
     try {
+      const config = await configService.getConfig();
+      if (!config.email_enabled) {
+        ctx.status = 400;
+        ctx.body = { data: null, error: 'Email OTP is not configured' };
+        return;
+      }
+
+      const existing = await strapi
+        .documents('plugin::strapi-identity.mfa-token')
+        .findFirst({ filters: { admin_user: { id: user.id }, enabled: true } });
+
+      if (existing) {
+        ctx.status = 400;
+        ctx.body = { data: null, error: 'MFA is already enabled. Disable it first.' };
+        return;
+      }
+
       const valid = await secretService.validateEmailOTP(user.id, body.code, 'setup');
       if (!valid) {
         ctx.status = 400;
@@ -341,10 +448,17 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       }
 
       await secretService.enableEmailMFA(user.id);
+      await finalizeEnrollmentSession(ctx, String(user.id));
 
       ctx.status = 200;
       ctx.body = { data: { message: 'Email OTP enabled' }, error: null };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'MFAAlreadyEnabledError') {
+        ctx.status = 400;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       strapi.log.error('Error completing email MFA setup');
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to enable email MFA' };
@@ -363,12 +477,20 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
-      const otp = await secretService.generateEmailOTP(user.id, 'disable');
+      const otp = await secretService.generateEmailOTP(user.id, 'disable', {
+        enforceCooldown: true,
+      });
       await emailService.send(user.email, otp);
 
       ctx.status = 200;
       ctx.body = { data: { message: 'Verification email sent' }, error: null };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'EmailOTPCooldownError') {
+        ctx.status = 429;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       strapi.log.error('Error sending disable email OTP');
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to send verification email' };
@@ -376,25 +498,36 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
   },
   async resendVerifyOTP(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
-    const token = ctx.cookies.get('strapi_admin_mfa');
+    const token = ctx.cookies.get(MFA_COOKIE_NAME);
+    const payload = verifyMfaCookie(token, secret);
+
+    if (!payload || !(await isMfaChallengeActive(payload.jti, payload.userId))) {
+      ctx.status = 401;
+      ctx.body = { data: null, error: 'Invalid or expired MFA session' };
+      return;
+    }
 
     try {
-      const payload = jwt.verify(token, secret) as {
-        userId: string;
-        mfaType?: string;
-      };
-
       if (payload.mfaType !== 'email') {
         ctx.status = 400;
         ctx.body = { data: null, error: 'Resend is only available for email OTP' };
         return;
       }
 
-      const adminUser = await strapi.db
-        .query('admin::user')
-        .findOne({ where: { id: Number(payload.userId) }, select: ['email'] });
+      const adminUser = (await strapi.db.query('admin::user').findOne({
+        where: { id: Number(payload.userId) },
+        select: ['email', 'isActive', 'blocked'],
+      })) as { email?: string; isActive?: boolean; blocked?: boolean } | null;
 
-      if (!adminUser?.email) {
+      if (!adminUser || adminUser.isActive !== true || adminUser.blocked === true) {
+        await revokeUserMfaChallenges(payload.userId);
+        clearMfaCookie(ctx);
+        ctx.status = 403;
+        ctx.body = { data: null, error: 'Account is disabled or blocked' };
+        return;
+      }
+
+      if (!adminUser.email) {
         ctx.status = 400;
         ctx.body = { data: null, error: 'No email address found for this user' };
         return;
@@ -403,12 +536,20 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       const secretService = strapi.service('plugin::strapi-identity.secret');
       const emailService = strapi.service('plugin::strapi-identity.email');
 
-      const otp = await secretService.generateEmailOTP(payload.userId, 'login');
+      const otp = await secretService.generateEmailOTP(payload.userId, 'login', {
+        enforceCooldown: true,
+      });
       await emailService.send(adminUser.email, otp);
 
       ctx.status = 200;
       ctx.body = { data: { message: 'Verification email resent' }, error: null };
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'EmailOTPCooldownError') {
+        ctx.status = 429;
+        ctx.body = { data: null, error: error.message };
+        return;
+      }
+
       strapi.log.error('Error resending login email OTP');
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to resend verification email' };

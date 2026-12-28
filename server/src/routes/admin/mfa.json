@@ -17,7 +17,7 @@
     "config": {
       "auth": false,
       "policies": ["has-mfa"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -25,14 +25,22 @@
     "path": "/enable",
     "handler": "controller.enable",
     "info": { "apiName": "enable", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
+    }
   },
   {
     "method": "POST",
     "path": "/setup",
     "handler": "controller.setup",
     "info": { "apiName": "setup", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
+    }
   },
   {
     "method": "POST",
@@ -40,7 +48,9 @@
     "handler": "controller.disable",
     "info": { "apiName": "disable", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
-      "middlewares": ["admin::rateLimit"]
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
     }
   },
   {
@@ -48,7 +58,10 @@
     "path": "/status",
     "handler": "controller.checkStatus",
     "info": { "apiName": "checkStatus", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"]
+    }
   },
   {
     "method": "POST",
@@ -62,7 +75,7 @@
     "config": {
       "auth": false,
       "policies": ["has-mfa"],
-      "middlewares": ["admin::rateLimit"]
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   },
   {
@@ -71,7 +84,9 @@
     "handler": "controller.enableEmail",
     "info": { "apiName": "enableEmail", "pluginName": "strapi-identity", "type": "content-api" },
     "config": {
-      "middlewares": ["admin::rateLimit"]
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   },
   {
@@ -79,7 +94,11 @@
     "path": "/setup-email",
     "handler": "controller.setupEmail",
     "info": { "apiName": "setupEmail", "pluginName": "strapi-identity", "type": "content-api" },
-    "config": {}
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
+    }
   },
   {
     "method": "POST",
@@ -91,7 +110,9 @@
       "type": "content-api"
     },
     "config": {
-      "middlewares": ["admin::rateLimit"]
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 5 } }]
     }
   }
 ]

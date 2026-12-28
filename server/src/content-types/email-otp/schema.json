@@ -36,6 +36,20 @@
       "type": "integer",
       "default": 0
     },
+    "consumed": {
+      "type": "boolean",
+      "default": false
+    },
+    "sent_at": {
+      "type": "biginteger"
+    },
+    "resend_count": {
+      "type": "integer",
+      "default": 0
+    },
+    "window_started_at": {
+      "type": "biginteger"
+    },
     "purpose": {
       "type": "enumeration",
       "enum": ["login", "setup", "disable"],

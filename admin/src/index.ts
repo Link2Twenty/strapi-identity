@@ -91,21 +91,25 @@ const plugin: StrapiApp['appPlugins'][string] = {
 const mfaRedirect: () => Middleware<object, ReturnType<Store['getState']>> = () => {
   return () => (next) => async (action) => {
     if (action && action.type === 'admin/login' && (action.payload || {}).hasOwnProperty('token')) {
-      // If the action is admin/login and token is undefined, redirect to verify page
+      // If the action is admin/login and token is undefined, clear any stale client token and redirect to verify page
       if (action.payload.token === undefined) {
+        next({ type: 'admin/logout' });
         window.location.replace(`${adminPath}/strapi-identity/verify`);
         return;
       }
 
-      // If there is a token, check if MFA is enabled and enforce is on. If so, redirect to enforced page
-      const config = await fetch('/strapi-identity/config', {
+      // If there is a token, check if MFA is enabled and enforce is on via the user-accessible options endpoint.
+      const optionsRes = await fetch('/strapi-identity/options', {
         headers: { authorization: `Bearer ${action.payload.token}` },
-      }).then((res) => res.json());
+      });
 
-      if (config.data?.enabled && config.data?.enforce) {
-        await next(action);
-        window.location.replace(`${adminPath}/strapi-identity/enforced`);
-        return;
+      if (optionsRes.ok) {
+        const options = await optionsRes.json();
+        if (options.data?.enabled && options.data?.enforce) {
+          await next(action);
+          window.location.replace(`${adminPath}/strapi-identity/enforced`);
+          return;
+        }
       }
     }
 
