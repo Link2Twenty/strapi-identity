@@ -6,7 +6,9 @@ Detailed Multi-Factor Authentication (MFA) plugin for Strapi v5+. Secure your St
 
 ## Features
 
-- **MFA Login Interception**: Seamlessly integrates with the default Strapi login flow.
+- **MFA Login Interception**: Seamlessly integrates with the default Strapi login flow, as well as password resets and Enterprise SSO.
+- **Session-Bound Verification**: Each admin session of a user with MFA must pass verification before it can access the admin API.
+- **Encrypted Secrets**: TOTP secrets are encrypted at rest.
 - **TOTP Compatibility**: Works with all major authenticator apps (Google Authenticator, Authy, 1Password, etc.).
 - **Recovery Codes**: Generates secure recovery codes for emergency access.
 - **Email Passcode**: Option to receive a one-time passcode via email as an alternative MFA method.
@@ -20,6 +22,10 @@ Detailed Multi-Factor Authentication (MFA) plugin for Strapi v5+. Secure your St
   - Custom "Issuer" name for authenticator apps.
 - **Role-Based Access Control**: Granular permissions for managing plugin settings.
 - **Multi-language Support**: Fully localized interface.
+
+## Requirements
+
+- Strapi `5.67.0` or later
 
 ## Installation
 
@@ -57,6 +63,10 @@ npm run build
 npm run develop
 ```
 
+5. **Set an encryption key** (recommended). See [Encryption key](#encryption-key).
+
+If you already use the plugin, read [Upgrading from 0.8.x](#upgrading-from-08x) first.
+
 ## Configuration
 
 Access the global settings via the admin panel:
@@ -74,6 +84,57 @@ Go to **Settings** -> **Administration Panel** -> **Roles** to configure who can
 
 - `plugins::strapi-identity.settings.read`: View configuration.
 - `plugins::strapi-identity.settings.update`: Modify configuration.
+
+Users don't need either permission to set up MFA on their own account. The setup screens use `GET /strapi-identity/options`, which any signed-in admin can call and which only returns whether MFA, enforcement and email passcodes are turned on.
+
+### Encryption key
+
+TOTP secrets are encrypted with Strapi's admin encryption key. New Strapi projects usually have this set up already. If yours doesn't, add it to `config/admin.ts`:
+
+```typescript
+export default ({ env }) => ({
+  // ...
+  secrets: {
+    encryptionKey: env('ENCRYPTION_KEY'),
+  },
+  // ...
+});
+```
+
+Then set `ENCRYPTION_KEY` in your environment to a long random value, for example the output of `openssl rand -base64 32`.
+
+Without this key, the plugin logs a warning at startup and derives a key from `admin.auth.secret` (usually `ADMIN_JWT_SECRET`) instead. If you add an encryption key later, each user's secret is re-encrypted with it the next time they enter a valid authenticator code.
+
+> [!WARNING]
+> If the key that encrypted a TOTP secret changes or is lost, codes from that user's authenticator app stop working.
+>
+> - Keep a backup of `ENCRYPTION_KEY`, and don't change it while users have MFA set up.
+> - If you haven't set `ENCRYPTION_KEY`, the same applies to `ADMIN_JWT_SECRET`, so changing it to sign everyone out also breaks their authenticator codes.
+>
+> Affected users can sign in with a recovery code, use a second one to disable MFA from their profile, and then set it up again. Users without recovery codes need an [admin reset](#admin-reset). Email passcodes are not affected.
+
+### Admin API tokens
+
+Admin API tokens can't complete an MFA prompt, so they are handled separately:
+
+- If the token's owner has set up MFA, the token works without a code. Treat these tokens as sensitive credentials.
+- If **Enforce** is on and the owner has not set up MFA, requests are rejected with a `403` until they do.
+
+Content API tokens are not affected.
+
+## Upgrading from 0.8.x
+
+1. **Update Strapi** to `5.67.0` or later.
+2. **Back up your database.** TOTP secrets are encrypted as users sign in, and 0.8.x can't read encrypted secrets if you roll back.
+3. **Set an [encryption key](#encryption-key)** before you deploy, if you don't have one.
+4. **Update the plugin**, rebuild the admin panel and restart Strapi.
+
+What to expect afterwards:
+
+- **Users with MFA have to sign in again.** Sessions from before the upgrade have no record of passing MFA, so they are rejected.
+- **Existing authenticator apps and recovery codes keep working.** A user's stored secret stays unencrypted until the next time they enter a valid authenticator code.
+- **Resetting a password now requires MFA.** Users with MFA are asked for a code before they are signed in.
+- **Strapi may refuse to start** if the plugin can't attach to Strapi's login and password reset routes. This is deliberate, so that MFA never turns off silently.
 
 ## User Guide
 
@@ -96,15 +157,15 @@ Go to **Settings** -> **Administration Panel** -> **Roles** to configure who can
 3. Enter the code from your authenticator app.
 4. Upon success, you will be redirected to the dashboard.
 
-### Admin Reset (Super Admin)
+### Admin Reset
 
-Administrators with the `settings.update` permission can reset MFA for other users:
+Administrators with both the plugin's `settings.update` permission and Strapi's permission to update users can reset MFA for other users. Only a Super Admin can reset another Super Admin, and nobody can reset their own MFA this way.
 
 1. Navigate to **Settings** -> **Administration Panel** -> **Users**.
 2. Click the **Edit** (pencil) icon for the user you wish to manage.
 3. Locate the **Two-Factor Authentication** section in the user form.
 4. If MFA is enabled for that user, click the **Reset** button.
-   - This will disable 2FA for the user, allowing them to log in with just their password and set up MFA again.
+   - This will disable 2FA for the user and sign them out everywhere, allowing them to log in with just their password and set up MFA again.
 
 ## Roadmap & Status
 
@@ -117,6 +178,6 @@ Below is the implementation status of planned features.
 - [x] **MFA Page Matches Theme**: Consistent UI/UX.
 - [x] **Custom Issuer**: Configurable app label.
 - [x] **Multi-language Support**: i18n ready.
-- [x] **Admin Reset**: Allow super-admins to reset MFA for other users who lost access.
+- [x] **Admin Reset**: Allow administrators to reset MFA for other users who lost access.
 - [x] **Email Passcode**: Alternative MFA method via Email.
 - [x] **Enforced Mode**: Mandatory MFA for all users.
