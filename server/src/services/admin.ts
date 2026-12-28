@@ -33,8 +33,7 @@ export const reset = async (id: string) => {
 
   try {
     const adminSessions = strapi.sessionManager?.('admin') as
-      | { invalidateRefreshToken?: (userId: string) => Promise<void> }
-      | undefined;
+      { invalidateRefreshToken?: (userId: string) => Promise<void> } | undefined;
 
     if (typeof adminSessions?.invalidateRefreshToken !== 'function') {
       throw new Error('Admin session invalidation is unavailable');

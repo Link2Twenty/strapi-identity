@@ -90,7 +90,7 @@ const plugin: StrapiApp['appPlugins'][string] = {
  */
 const mfaRedirect: () => Middleware<object, ReturnType<Store['getState']>> = () => {
   return () => (next) => async (action) => {
-    if (action && action.type === 'admin/login' && (action.payload || {}).hasOwnProperty('token')) {
+    if (action && action.type === 'admin/login' && Object.hasOwn(action.payload || {}, 'token')) {
       // If the action is admin/login and token is undefined, clear any stale client token and redirect to verify page
       if (action.payload.token === undefined) {
         next({ type: 'admin/logout' });

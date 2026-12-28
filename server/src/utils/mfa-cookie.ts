@@ -15,10 +15,7 @@ export type MfaCookiePayload = {
 };
 
 // Signs a short-lived pre-auth MFA challenge token bound to a server-side challenge jti.
-export const signMfaCookie = (
-  payload: Omit<MfaCookiePayload, 'type'>,
-  secret: string
-): string => {
+export const signMfaCookie = (payload: Omit<MfaCookiePayload, 'type'>, secret: string): string => {
   return jwt.sign({ ...payload, type: 'mfa' }, secret, { expiresIn: '5m' });
 };
 
@@ -127,10 +124,7 @@ export const resolveAdminRefreshCookiePath = (): string => {
 };
 
 // Builds cookie options for setting or clearing the pre-auth MFA challenge cookie.
-export const getMfaCookieOptions = (
-  ctx: { request?: { secure?: boolean } },
-  domain?: string
-) => {
+export const getMfaCookieOptions = (ctx: { request?: { secure?: boolean } }, domain?: string) => {
   const resolvedDomain =
     domain ??
     strapi.config.get<string | undefined>('admin.auth.cookie.domain') ??
@@ -150,10 +144,7 @@ export const getMfaCookieOptions = (
 };
 
 // Clears the pre-auth MFA challenge cookie using matching cookie attributes.
-export const clearMfaCookie = (
-  ctx: Parameters<Core.MiddlewareHandler>[0],
-  domain?: string
-) => {
+export const clearMfaCookie = (ctx: Parameters<Core.MiddlewareHandler>[0], domain?: string) => {
   const opts = getMfaCookieOptions(ctx, domain);
   ctx.cookies.set(MFA_COOKIE_NAME, null, { ...opts, expires: new Date(0) });
 };

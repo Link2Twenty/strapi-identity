@@ -70,7 +70,7 @@ If you already use the plugin, read [Upgrading from 0.8.x](#upgrading-from-08x) 
 ## Configuration
 
 Access the global settings via the admin panel:
-**Settings** -> **Global Settings** -> **Strapi Identify Settings**
+**Settings** -> **Global Settings** -> **Strapi Identity**
 
 | Option      | Description                                                                                |
 | ----------- | ------------------------------------------------------------------------------------------ |
@@ -82,8 +82,8 @@ Access the global settings via the admin panel:
 
 Go to **Settings** -> **Administration Panel** -> **Roles** to configure who can manage these settings:
 
-- `plugins::strapi-identity.settings.read`: View configuration.
-- `plugins::strapi-identity.settings.update`: Modify configuration.
+- `plugin::strapi-identity.settings.read`: View configuration.
+- `plugin::strapi-identity.settings.update`: Modify configuration.
 
 Users don't need either permission to set up MFA on their own account. The setup screens use `GET /strapi-identity/options`, which any signed-in admin can call and which only returns whether MFA, enforcement and email passcodes are turned on.
 
@@ -169,33 +169,7 @@ Administrators with both the plugin's `settings.update` permission and Strapi's 
 
 ## Development
 
-The `playground` folder is a small Strapi app for developing and testing the plugin. It installs the plugin from a local [yalc](https://github.com/wclr/yalc) package, so it runs the same files that get published to npm.
-
-You need Node.js 22 or 24. From the root of this repository, run:
-
-```bash
-npm install
-npm run dev
-```
-
-The first run sets up the playground, which takes a minute or so. Strapi then starts on http://localhost:1337/admin, and the plugin is rebuilt whenever you change its source:
-
-- **Server changes** restart Strapi.
-- **Admin changes** reload the page in your browser.
-
-To use another port, change `PORT` in `playground/.env`. The playground sends email to `127.0.0.1:1025`, so run a local mail catcher such as [Mailpit](https://mailpit.axllent.org) to read email passcodes.
-
-### Tests
-
-Tests run against the built plugin, so rebuild after changing the source. GitHub Actions also runs them, along with type checks, on every pull request and every push to `main`.
-
-| Command                                     | What it does                                                            |
-| ------------------------------------------- | ----------------------------------------------------------------------- |
-| `npm run build && npm test`                 | Runs the unit tests with a mocked Strapi.                               |
-| `npm run build && npm run test:integration` | Starts the playground with a temporary database and tests it over HTTP. |
-| `npm run playground:build`                  | Builds the playground's admin panel with the plugin installed.          |
-
-Before running the integration tests for the first time, or after changing the plugin's dependencies, run `npm run playground:link`. `npm run dev` does this for you.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to run the plugin locally, test it and release it. To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Roadmap & Status
 

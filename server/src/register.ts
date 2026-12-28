@@ -22,8 +22,7 @@ type RouteGroupOrFactory = RouteGroup | ((...args: unknown[]) => RouteGroup);
 // Strapi 5 always mounts Admin API endpoints under /admin regardless of admin.path/admin.url.
 const ADMIN_API_PREFIX = '/admin';
 
-const STATIC_ASSET_RE =
-  /\.(mjs|js|css|png|jpg|jpeg|gif|svg|ico|woff2?|ttf|eot|map)(\?.*)?$/;
+const STATIC_ASSET_RE = /\.(mjs|js|css|png|jpg|jpeg|gif|svg|ico|woff2?|ttf|eot|map)(\?.*)?$/;
 
 // Normalizes request paths to match @koa/router's default case-insensitive, optional-trailing-slash matching.
 const normalizePath = (rawPath: string): string => {
@@ -584,8 +583,7 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
             clearAccessCookie(ctx, domain);
             if (
               ctx.accepts('html') &&
-              (normalizedPath === adminPanelPath ||
-                normalizedPath.startsWith(`${adminPanelPath}/`))
+              (normalizedPath === adminPanelPath || normalizedPath.startsWith(`${adminPanelPath}/`))
             ) {
               ctx.redirect(`${rawAdminPath.replace(/\/+$/, '')}/auth/login`);
               return;

@@ -40,20 +40,35 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=22.0.0 <=26.x.x"
+  },
   "scripts": {
     "build": "strapi-plugin build",
     "dev": "node scripts/dev.mjs",
     "watch": "strapi-plugin watch",
     "watch:link": "strapi-plugin watch:link",
     "verify": "strapi-plugin verify",
-    "test": "node --test tests/critical-security.test.mjs",
-    "pretest:integration": "yalc push --changed",
-    "test:integration": "node --test tests/integration-security.test.mjs",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "test:ts": "npm run test:ts:front && npm run test:ts:back",
     "test:ts:front": "tsc --noEmit -p admin/tsconfig.json",
     "test:ts:back": "tsc --noEmit -p server/tsconfig.json",
-    "playground:link": "npm run build && yalc publish && cd playground && yalc add strapi-identity && yalc link strapi-identity && npm install --prefer-offline --no-audit --no-fund",
+    "pretest": "node scripts/prepare-tests.mjs",
+    "test": "node --test \"tests/unit/*.test.mjs\"",
+    "pretest:integration": "node scripts/prepare-tests.mjs --playground",
+    "test:integration": "node --test \"tests/integration/*.test.mjs\"",
+    "pretest:e2e": "node scripts/prepare-tests.mjs --playground && playwright install chromium && npm run playground:build",
+    "test:e2e": "playwright test",
+    "check": "npm run format:check && npm run lint && npm run test:ts && npm test && npm run test:integration && npm run verify",
+    "playground:link": "node scripts/link-playground.mjs",
     "playground:build": "npm --prefix playground run build",
-    "postversion": "git push && git push --tags"
+    "playground:reset": "node scripts/reset-playground.mjs",
+    "playground:otp": "node scripts/playground-otp.mjs",
+    "preversion": "npm run check",
+    "postversion": "git push && git push --tags",
+    "prepublishOnly": "npm run build && npm run verify"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -65,6 +80,8 @@
     "strapi-admin-portal": "^0.3.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@strapi/sdk-plugin": "^6.1.1",
     "@strapi/typescript-utils": "^5.68.0",
     "@types/bcryptjs": "^2.4.6",
@@ -72,8 +89,12 @@
     "@types/lodash": "^4.17.28",
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "prettier": "^3.10.3",
     "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0",
     "yalc": "^1.0.0-pre.53"
   },
   "peerDependencies": {

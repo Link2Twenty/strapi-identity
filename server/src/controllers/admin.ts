@@ -9,7 +9,8 @@ const SUPER_ADMIN_CODE = 'strapi-super-admin';
 const hasSuperAdminRole = (roles: unknown): boolean => {
   if (!Array.isArray(roles)) return false;
   return roles.some(
-    (role) => role && typeof role === 'object' && (role as { code?: unknown }).code === SUPER_ADMIN_CODE
+    (role) =>
+      role && typeof role === 'object' && (role as { code?: unknown }).code === SUPER_ADMIN_CODE
   );
 };
 
@@ -29,7 +30,7 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: enabled, error: null };
-    } catch (error) {
+    } catch {
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to check if 2FA is enabled for user' };
     }
@@ -51,7 +52,8 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
       ctx.status = 403;
       ctx.body = {
         data: null,
-        error: 'Cannot reset your own 2FA via admin reset. Disable it from your profile using a verification code.',
+        error:
+          'Cannot reset your own 2FA via admin reset. Disable it from your profile using a verification code.',
       };
       return;
     }
@@ -82,7 +84,7 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
 
       ctx.status = 200;
       ctx.body = { data: true, error: null };
-    } catch (error) {
+    } catch {
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to reset 2FA for user' };
     }

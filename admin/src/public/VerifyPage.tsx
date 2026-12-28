@@ -48,8 +48,9 @@ const Wrapper = styled(Box)`
 
 const LocaleToggle = () => {
   const { formatMessage, locale } = useIntl();
-  const localeNames: Record<string, string> = useSelector(
-    (state: any) => state.admin_app.language.localeNames
+  const localeNames = useSelector(
+    (state: { admin_app: { language: { localeNames: Record<string, string> } } }) =>
+      state.admin_app.language.localeNames
   );
   const dispatch = useDispatch();
 
@@ -112,6 +113,8 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
   const { formatMessage } = useIntl();
 
   const [error, setError] = useState<string | null>(null);
+  // Changing the key of the code field gives the user a new, empty one
+  const [failedAttempts, setFailedAttempts] = useState(0);
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
   const [verified, setVerified] = useState(false);
@@ -142,14 +145,14 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
       const { token, rememberMe } = data.data;
       setVerified(true);
       dispatch({ type: 'admin/login', payload: { token, persist: rememberMe } });
-    } catch (error) {
+    } catch {
       setError(
         formatMessage({
           id: getTranslation('verify_page.error'),
           defaultMessage: 'Invalid code. Please try again.',
         })
       );
-      (event.currentTarget as HTMLFormElement).reset();
+      setFailedAttempts((count) => count + 1);
     }
   };
 
@@ -187,6 +190,8 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
     })();
 
     return () => ac.abort();
+    // Only on mount: running again once the user is verified would clear their new token
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleResend = async () => {
@@ -206,7 +211,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
       }
 
       setResendSuccess(true);
-    } catch (err) {
+    } catch {
       setError(
         formatMessage({
           id: getTranslation('verify_page.resend_error'),
@@ -283,9 +288,9 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
                     </Typography>
                   ) : null}
                   {useRecoveryCode ? (
-                    <TextInput name="code" id="code" autoFocus />
+                    <TextInput key={failedAttempts} name="code" id="code" autoFocus />
                   ) : (
-                    <InputOTP maxLength={6} name="code" id="code" autoFocus>
+                    <InputOTP key={failedAttempts} maxLength={6} name="code" id="code" autoFocus>
                       <InputOTPGroup>
                         <InputOTPSlot index={0} />
                         <InputOTPSlot index={1} />
