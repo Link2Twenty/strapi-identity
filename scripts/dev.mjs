@@ -1,34 +1,23 @@
 // Runs the plugin's watch build and the playground together. `strapi develop` ignores `.yalc`,
 // so this script pushes each rebuild to the playground and restarts Strapi when server code changes.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const playground = path.join(root, 'playground');
-const linked = path.join(playground, 'node_modules/strapi-identity');
-const dist = path.join(root, 'dist');
+import { dist, ensureLinked, playground, root, strapiBin, yalcArgs } from './lib/playground.mjs';
 
 const pluginBin = path.join(root, 'node_modules/@strapi/sdk-plugin/bin/strapi-plugin.js');
-const yalcBin = path.join(root, 'node_modules/yalc/src/yalc.js');
-const strapiBin = path.join(playground, 'node_modules/@strapi/strapi/bin/strapi.js');
+
+// `strapi develop` runs the server in a child process, which gets the next port up from this one.
+const INSPECT_PORT = 9229;
+const inspect = process.argv.includes('--inspect');
 
 // Both bundles are written in several steps, so wait for the output to settle before pushing it.
 const SETTLE_MS = 500;
 const FORCE_KILL_MS = 10_000;
 
 const log = (message) => console.log(`\n[dev] ${message}\n`);
-
-const readDependencies = (dir) => {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-    return JSON.stringify([pkg.dependencies, pkg.peerDependencies]);
-  } catch {
-    return undefined;
-  }
-};
 
 const hashServerBundle = () => {
   try {
@@ -46,20 +35,7 @@ const setup = () => {
     log('Created playground/.env from .env.example');
   }
 
-  // It must be a symlink: Vite never notices changes to a real folder inside node_modules.
-  const isLinked =
-    fs.existsSync(strapiBin) &&
-    fs.lstatSync(linked, { throwIfNoEntry: false })?.isSymbolicLink() &&
-    readDependencies(linked) === readDependencies(root);
-  if (isLinked) return;
-
-  log('Building the plugin and linking it into the playground...');
-  const { status } = spawnSync('npm', ['run', 'playground:link'], {
-    cwd: root,
-    stdio: 'inherit',
-    shell: process.platform === 'win32',
-  });
-  if (status !== 0) process.exit(status ?? 1);
+  ensureLinked();
 };
 
 let strapi;
@@ -68,7 +44,8 @@ let stopping = false;
 
 const startStrapi = () => {
   runningBundle = hashServerBundle();
-  const child = spawn(process.execPath, [strapiBin, 'develop'], {
+  const inspectArgs = inspect ? [`--inspect=127.0.0.1:${INSPECT_PORT}`] : [];
+  const child = spawn(process.execPath, [...inspectArgs, strapiBin, 'develop'], {
     cwd: playground,
     stdio: 'inherit',
   });
@@ -93,7 +70,7 @@ const stop = (child) =>
 
 const pushToPlayground = () =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, [yalcBin, 'push', '--changed'], {
+    const child = spawn(process.execPath, yalcArgs('push', '--changed'), {
       cwd: root,
       stdio: ['ignore', 'ignore', 'inherit'],
     });

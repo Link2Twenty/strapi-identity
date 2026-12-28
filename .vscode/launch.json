@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // Start the playground with `npm run dev -- --inspect` first
+      "name": "Attach to the playground",
+      "type": "node",
+      "request": "attach",
+      "address": "127.0.0.1",
+      "port": 9230,
+      "restart": true,
+      "skipFiles": ["<node_internals>/**", "**/node_modules/**"],
+      // The playground runs a copy of the build, so point its source maps back at the source
+      "sourceMapPathOverrides": {
+        "../../server/*": "${workspaceFolder}/server/*"
+      }
+    }
+  ]
+}

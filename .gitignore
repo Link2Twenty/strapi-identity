@@ -143,6 +143,7 @@ coverage
 ############################
 
 .yalc
+.yalc-store
 yalc.lock
 .strapi
 .strapi-updater.json
