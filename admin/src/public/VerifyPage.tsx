@@ -112,6 +112,8 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
   const { formatMessage } = useIntl();
 
   const [error, setError] = useState<string | null>(null);
+  // Changing the key of the code field gives the user a new, empty one
+  const [failedAttempts, setFailedAttempts] = useState(0);
   const [useRecoveryCode, setUseRecoveryCode] = useState(false);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
   const [verified, setVerified] = useState(false);
@@ -149,7 +151,7 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
           defaultMessage: 'Invalid code. Please try again.',
         })
       );
-      (event.currentTarget as HTMLFormElement).reset();
+      setFailedAttempts((count) => count + 1);
     }
   };
 
@@ -283,9 +285,9 @@ const VerifyPage = ({ fallbackIcon }: { fallbackIcon: string }) => {
                     </Typography>
                   ) : null}
                   {useRecoveryCode ? (
-                    <TextInput name="code" id="code" autoFocus />
+                    <TextInput key={failedAttempts} name="code" id="code" autoFocus />
                   ) : (
-                    <InputOTP maxLength={6} name="code" id="code" autoFocus>
+                    <InputOTP key={failedAttempts} maxLength={6} name="code" id="code" autoFocus>
                       <InputOTPGroup>
                         <InputOTPSlot index={0} />
                         <InputOTPSlot index={1} />
