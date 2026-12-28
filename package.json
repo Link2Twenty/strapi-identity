@@ -61,11 +61,14 @@
     "test:integration": "node --test \"tests/integration/*.test.mjs\"",
     "pretest:e2e": "node scripts/prepare-tests.mjs --playground && playwright install chromium && npm run playground:build",
     "test:e2e": "playwright test",
+    "check": "npm run format:check && npm run lint && npm run test:ts && npm test && npm run test:integration && npm run verify",
     "playground:link": "node scripts/link-playground.mjs",
     "playground:build": "npm --prefix playground run build",
     "playground:reset": "node scripts/reset-playground.mjs",
     "playground:otp": "node scripts/playground-otp.mjs",
-    "postversion": "git push && git push --tags"
+    "preversion": "npm run check",
+    "postversion": "git push && git push --tags",
+    "prepublishOnly": "npm run build && npm run verify"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
