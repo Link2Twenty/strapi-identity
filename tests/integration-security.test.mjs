@@ -10,8 +10,7 @@ import { Secret, TOTP } from 'otpauth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const appDir = process.env.STRAPI_APP_DIR || path.resolve(__dirname, '../../../..');
-const distDir = path.join(appDir, 'dist');
+const appDir = process.env.STRAPI_APP_DIR || path.resolve(__dirname, '../playground');
 
 const tempDbRel = `.tmp/test-strapi-identity-${process.pid}-${crypto.randomBytes(4).toString('hex')}.db`;
 const tempDbAbs = path.join(appDir, tempDbRel);
@@ -58,6 +57,12 @@ describe('Strapi Identity Integration Security Tests (Real Strapi Instance)', ()
   };
 
   before(async () => {
+    assert.ok(
+      process.env.STRAPI_APP_DIR ||
+        fs.existsSync(path.join(appDir, 'node_modules/strapi-identity/package.json')),
+      'The plugin is not linked into the playground. Run "npm run playground:link" first.'
+    );
+
     fs.mkdirSync(path.dirname(tempDbAbs), { recursive: true });
 
     // Provide isolated synthetic test secrets and temporary SQLite database path
@@ -75,9 +80,9 @@ describe('Strapi Identity Integration Security Tests (Real Strapi Instance)', ()
     process.env.PORT = '0';
 
     const requireFromApp = createRequire(path.join(appDir, 'package.json'));
-    const { createStrapi } = requireFromApp('@strapi/strapi');
+    const { compileStrapi, createStrapi } = requireFromApp('@strapi/strapi');
 
-    strapiInstance = createStrapi({ appDir, distDir });
+    strapiInstance = createStrapi(await compileStrapi({ appDir }));
     await strapiInstance.load();
     strapiInstance.server.mount();
     server = http.createServer(strapiInstance.server.app.callback());

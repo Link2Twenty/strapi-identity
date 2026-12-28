@@ -136,3 +136,16 @@ yarn-error.log
 ############################
 
 coverage
+
+
+############################
+# Playground
+############################
+
+.yalc
+yalc.lock
+.strapi
+.strapi-updater.json
+playground/types/generated
+playground/public/uploads/*
+!playground/public/uploads/.gitkeep
