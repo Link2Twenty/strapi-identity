@@ -2,13 +2,14 @@
 
 Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
 
-## Unreleased
+## 0.9.1 - 2026-12-28
 
 ### Fixed
 
 - The verification page clears the code field after a wrong code, so you can type the next one straight away.
 - "Reset" and "Are you sure?" now use Strapi's own translations instead of always showing in English.
 - The email settings and the hint for turning on an authenticator app are translated into every supported language.
+- The two-factor sections on the profile and user pages load more reliably, thanks to an update to `strapi-admin-portal`.
 
 ## 0.9.0 - 2026-12-28
 
