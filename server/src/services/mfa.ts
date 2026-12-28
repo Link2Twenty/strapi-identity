@@ -174,10 +174,7 @@ const validateLiveToken = async (userId: string, token: string): Promise<boolean
  * @param token TOTP token to validate
  * @returns {Promise<number | null>} the matched time-step, or null if invalid/expired/exhausted
  */
-export const validateTempToken = async (
-  userId: string,
-  token: string
-): Promise<number | null> => {
+export const validateTempToken = async (userId: string, token: string): Promise<number | null> => {
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
 
   const record = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });

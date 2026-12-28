@@ -7,10 +7,7 @@ const CHALLENGE_UID = 'plugin::strapi-identity.mfa-challenge';
 
 // Creates a server-side single-use MFA challenge row and purges prior pending challenges
 // for the user so only the latest login/reset challenge remains valid.
-export const createMfaChallenge = async (
-  userId: string,
-  mfaType: string
-): Promise<string> => {
+export const createMfaChallenge = async (userId: string, mfaType: string): Promise<string> => {
   const challengeDoc = strapi.documents(CHALLENGE_UID);
   const jti = crypto.randomUUID();
   const expires_at = Date.now() + MFA_COOKIE_TTL_MS;
@@ -31,10 +28,7 @@ export const createMfaChallenge = async (
 };
 
 // Checks whether a challenge jti exists for userId, has not been consumed, and is unexpired.
-export const isMfaChallengeActive = async (
-  jti: string,
-  userId: string
-): Promise<boolean> => {
+export const isMfaChallengeActive = async (jti: string, userId: string): Promise<boolean> => {
   if (!jti || !userId) return false;
 
   try {
@@ -58,10 +52,7 @@ export const isMfaChallengeActive = async (
 
 // Atomically consumes a server-side MFA challenge so concurrent verify() calls cannot mint
 // multiple sessions from a single pre-auth cookie.
-export const consumeMfaChallenge = async (
-  jti: string,
-  userId: string
-): Promise<boolean> => {
+export const consumeMfaChallenge = async (jti: string, userId: string): Promise<boolean> => {
   if (!jti || !userId) return false;
 
   const challengeDoc = strapi.documents(CHALLENGE_UID);

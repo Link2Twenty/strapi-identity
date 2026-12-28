@@ -9,7 +9,8 @@ const SUPER_ADMIN_CODE = 'strapi-super-admin';
 const hasSuperAdminRole = (roles: unknown): boolean => {
   if (!Array.isArray(roles)) return false;
   return roles.some(
-    (role) => role && typeof role === 'object' && (role as { code?: unknown }).code === SUPER_ADMIN_CODE
+    (role) =>
+      role && typeof role === 'object' && (role as { code?: unknown }).code === SUPER_ADMIN_CODE
   );
 };
 
@@ -51,7 +52,8 @@ const admin = ({ strapi }: { strapi: Core.Strapi }): controller => ({
       ctx.status = 403;
       ctx.body = {
         data: null,
-        error: 'Cannot reset your own 2FA via admin reset. Disable it from your profile using a verification code.',
+        error:
+          'Cannot reset your own 2FA via admin reset. Disable it from your profile using a verification code.',
       };
       return;
     }

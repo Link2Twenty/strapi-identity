@@ -197,7 +197,9 @@ export const withUserAttempt = async (
   const valid = await check();
 
   if (valid) {
-    await knex(table).where('id', tokenId).update({ [failures]: 0, [lockedUntil]: null });
+    await knex(table)
+      .where('id', tokenId)
+      .update({ [failures]: 0, [lockedUntil]: null });
     return 'valid';
   }
 

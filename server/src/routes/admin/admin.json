@@ -28,7 +28,9 @@
         "is-interactive-admin",
         {
           "name": "admin::hasPermissions",
-          "config": { "actions": ["plugin::strapi-identity.settings.update", "admin::users.update"] }
+          "config": {
+            "actions": ["plugin::strapi-identity.settings.update", "admin::users.update"]
+          }
         }
       ]
     }

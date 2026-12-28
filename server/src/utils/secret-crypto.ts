@@ -38,7 +38,9 @@ export const hasPrimaryEncryptionKey = (): boolean => {
 const getFallbackKey = (): Buffer => {
   const authSecret = strapi.config.get<string | undefined>('admin.auth.secret');
   if (!authSecret) {
-    throw new Error('Cannot encrypt TOTP secret: neither admin.secrets.encryptionKey nor admin.auth.secret is configured');
+    throw new Error(
+      'Cannot encrypt TOTP secret: neither admin.secrets.encryptionKey nor admin.auth.secret is configured'
+    );
   }
 
   return Buffer.from(
@@ -105,9 +107,7 @@ export const encryptSecret = (plaintext: string): string => {
 
 // Decrypts a stored TOTP secret while maintaining backwards compatibility with legacy v0.8.x
 // plaintext rows. Fails closed if an encrypted value cannot be decrypted.
-export const decryptSecret = (
-  stored: string
-): { plaintext: string; needsReencrypt: boolean } => {
+export const decryptSecret = (stored: string): { plaintext: string; needsReencrypt: boolean } => {
   if (!stored) return { plaintext: '', needsReencrypt: false };
 
   if (stored.startsWith(PRIMARY_PREFIX)) {
@@ -124,7 +124,9 @@ export const decryptSecret = (
     }
 
     if (typeof decrypted !== 'string' || !decrypted) {
-      throw new SecretDecryptionError('Failed to decrypt TOTP secret — encryption key may have changed or ciphertext is corrupted');
+      throw new SecretDecryptionError(
+        'Failed to decrypt TOTP secret — encryption key may have changed or ciphertext is corrupted'
+      );
     }
 
     return { plaintext: decrypted, needsReencrypt: false };
