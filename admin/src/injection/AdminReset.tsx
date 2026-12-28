@@ -101,7 +101,7 @@ const AdminReset = ({ id }: { id?: string }) => {
                 onClick={() => setWarningOpen(true)}
               >
                 {formatMessage({
-                  id: getTranslation('app.components.Button.reset'),
+                  id: 'app.components.Button.reset',
                   defaultMessage: 'Reset',
                 })}
               </Button>
@@ -128,7 +128,7 @@ const AdminReset = ({ id }: { id?: string }) => {
         </Typography>
         <Typography textAlign="center" fontWeight="semiBold">
           {formatMessage({
-            id: getTranslation('app.confirm.body'),
+            id: 'app.confirm.body',
             defaultMessage: 'Are you sure?',
           })}
         </Typography>

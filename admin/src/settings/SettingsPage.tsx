@@ -521,7 +521,7 @@ export default function SettingsPage() {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: getTranslation('PopUpForm.Email.options.message.label'),
+                            id: 'PopUpForm.Email.options.message.label',
                             defaultMessage: 'Message',
                           })}
                         </Field.Label>
@@ -558,7 +558,7 @@ export default function SettingsPage() {
         </Typography>
         <Typography textAlign="center" fontWeight="semiBold">
           {formatMessage({
-            id: getTranslation('app.confirm.body'),
+            id: 'app.confirm.body',
             defaultMessage: 'Are you sure?',
           })}
         </Typography>
@@ -580,7 +580,7 @@ export default function SettingsPage() {
         </Typography>
         <Typography textAlign="center" fontWeight="semiBold">
           {formatMessage({
-            id: getTranslation('app.confirm.body'),
+            id: 'app.confirm.body',
             defaultMessage: 'Are you sure?',
           })}
         </Typography>
