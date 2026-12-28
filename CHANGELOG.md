@@ -1,0 +1,46 @@
+# Changelog
+
+Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
+
+## Unreleased
+
+### Fixed
+
+- The verification page clears the code field after a wrong code, so you can type the next one straight away.
+- "Reset" and "Are you sure?" now use Strapi's own translations instead of always showing in English.
+
+## 0.9.0 - 2026-12-28
+
+Read [Upgrading from 0.8.x](README.md#upgrading-from-08x) before you update.
+
+### Changed
+
+- Strapi 5.67.0 or later is required.
+- MFA is tied to each admin session, so users with MFA have to sign in again after the update.
+- Users with MFA are asked for a code after resetting their password and when they sign in with SSO.
+- TOTP secrets are encrypted in the database.
+- Only a Super Admin can reset another Super Admin's MFA, and nobody can reset their own.
+- Strapi refuses to start if the plugin can't protect the login routes.
+
+### Fixed
+
+- MFA challenges, recovery codes and email passcodes can only be used once, even by requests sent at the same time.
+- Changing the email address in a request no longer gets around the rate limit.
+- Email settings can no longer be used to inject headers.
+- Closing the setup window part way through removes the unused secret.
+
+## 0.8.1 - 2026-11-24
+
+### Fixed
+
+- An authenticator code can't be used twice.
+- Wrong codes are counted per user, with a temporary lockout.
+- Enforcement checks the same token that Strapi authenticates.
+- Updating the settings without the `enabled` field no longer turns MFA off for everyone.
+- Enforcement works when `server.url` is an absolute URL.
+
+## 0.8.0 - 2026-11-18
+
+### Fixed
+
+- Enforced MFA also applies to admin API requests that use a bearer token.
