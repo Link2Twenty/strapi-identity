@@ -42,6 +42,7 @@
   ],
   "scripts": {
     "build": "strapi-plugin build",
+    "dev": "node scripts/dev.mjs",
     "watch": "strapi-plugin watch",
     "watch:link": "strapi-plugin watch:link",
     "verify": "strapi-plugin verify",
