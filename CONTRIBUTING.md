@@ -66,6 +66,14 @@ The browser tests are not part of `npm run check`, but they do run on every pull
 
 Text lives in `admin/src/translations`. When you add a key, add it to every locale. If you can't translate it, add it to `en.json` only and list it under `UNTRANSLATED` in `tests/unit/translations.test.mjs`.
 
+## Website
+
+The website and its documentation are in the `website` folder. To see your changes as you make them, run `npm --prefix website install` once, then `npm run website`.
+
+The docs pages are MDX files in `website/src/content/docs`. A new page also needs a line in `website/src/site.ts`, which sets the order of the menu.
+
+If you change how a screen looks, run `npm run website:screenshots` to take the screenshots again. It uses the playground with a temporary database.
+
 ## Releasing
 
 1. Move the changes under **Unreleased** in `CHANGELOG.md` to a new version, and commit.

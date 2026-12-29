@@ -19,6 +19,10 @@ Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [
 ### Fixed
 
 - Danish text is now shown. The file had the wrong language code, so it never loaded.
+- Roles with only the `settings.read` permission can open the settings page from the menu. They can see the settings, but not change them.
+- Roles with only the `settings.update` permission no longer see a settings page that doesn't load. Give them `settings.read` as well.
+- The reset button on a user's page is only shown to people who have every permission it needs.
+- The labels in the email settings are translated into every supported language, and "Shipper" is now "Sender".
 
 ## 0.9.1 - 2026-12-28
 

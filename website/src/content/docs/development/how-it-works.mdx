@@ -1,0 +1,94 @@
+---
+title: How it works
+description: What happens when someone signs in, how requests are checked, and what the plugin stores.
+---
+
+The plugin has two parts. `server` hooks into Strapi's sign-in routes and checks every request to the admin panel. `admin` adds the screens. The server makes all the security decisions, and the screens only show the result.
+
+## Signing in, step by step
+
+1. The admin panel sends the email and password to `POST /admin/login`. Strapi checks them and creates a session, as it always does.
+2. Before the response goes out, the plugin looks up whether the user has set up MFA. If they haven't, it leaves the response alone.
+3. If they have, it removes the cookies and the token from the response, and revokes the session that Strapi just made.
+4. It saves a **challenge** in the database, and sends its ID in a signed cookie called `strapi_admin_mfa`. Both last 5 minutes. For email passcodes, it also sends the email.
+5. The admin panel sees a sign-in without a token, and opens the page that asks for a code.
+6. `POST /strapi-identity/verify` checks the code, uses up the challenge, and creates a new session marked as verified.
+
+Password resets go through the same steps. Enterprise SSO does too, except that the plugin redirects to the code page, because there is no admin panel waiting for a response.
+
+This is all in [`server/src/register.ts`](https://github.com/Link2Twenty/strapi-identity/blob/main/server/src/register.ts), apart from the last step, which is in [`controllers/controller.ts`](https://github.com/Link2Twenty/strapi-identity/blob/main/server/src/controllers/controller.ts).
+
+## Checking every request
+
+Asking for a code at sign-in isn't enough, because a session could be older than the user's MFA setup, or come from another plugin. So a middleware also checks each request that has a signed-in admin:
+
+| The user                             | Their session or token | Result                                              |
+| ------------------------------------ | ---------------------- | --------------------------------------------------- |
+| Has set up MFA                       | Verified session       | Allowed                                             |
+| Has set up MFA                       | Session not verified   | `403`, or a redirect to the sign-in page            |
+| Has set up MFA                       | Admin API token        | Allowed                                             |
+| Doesn't have to set up MFA           | Any                    | Allowed                                             |
+| Has to set up MFA, in a grace period | Any                    | Allowed                                             |
+| Has to set up MFA, overdue           | Session                | Only the setup page and the endpoints that it needs |
+| Has to set up MFA, overdue           | Admin API token        | `403`                                               |
+
+People who use email passcodes when their role requires an authenticator app count as having to set up MFA.
+
+The mark that makes a session verified is `mfaVerified` in the metadata of Strapi's own `admin::session` record. Strapi copies it when it refreshes the session, so people don't have to enter a code again until the session ends.
+
+The rules themselves are combined in [`utils/enforcement.ts`](https://github.com/Link2Twenty/strapi-identity/blob/main/server/src/utils/enforcement.ts), which has no database access and is easy to test.
+
+## What is stored
+
+The plugin adds five content types. None of them appear in the Content Manager.
+
+| Content type             | What it holds                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `strapi-identity-config` | The settings.                                                                                               |
+| `mfa-token`              | One record for each user with MFA: the method, encrypted secret, hashed recovery codes and failed attempts. |
+| `mfa-temp`               | The secret of someone who is part way through setup.                                                        |
+| `mfa-challenge`          | Sign-ins that are waiting for a code.                                                                       |
+| `email-otp`              | Hashed email passcodes.                                                                                     |
+
+Secrets are encrypted with AES-256-GCM. The start of the stored value shows which key was used:
+
+- `v1:` is Strapi's [encryption key](../../encryption-key/).
+- `enc-v2:` is the fallback, derived from `admin.auth.secret`.
+- Anything else is an unencrypted secret from 0.8.x. It's encrypted the next time that its owner enters a valid code.
+
+Recovery codes and email passcodes are hashed with bcrypt.
+
+## Limits
+
+| What                             | Limit                                                                   |
+| -------------------------------- | ----------------------------------------------------------------------- |
+| Wrong codes for one account      | 5, then every code is refused for 15 minutes                            |
+| Wrong passwords when setting up  | 5 in 15 minutes                                                         |
+| Time to enter a code at sign-in  | 5 minutes                                                               |
+| Time to finish setting up an app | 10 minutes, and 5 wrong codes                                           |
+| Email passcodes                  | Valid for 10 minutes and 5 attempts                                     |
+| Asking for another email         | Once a minute, and 5 emails in 15 minutes                               |
+| Requests to one endpoint         | 10 for each user and IP address in 5 minutes, or 5 if it sends an email |
+
+The last one follows `enabled` and `interval` in Strapi's own `admin.rateLimit` setting. It's kept in memory, so each Strapi instance counts separately. So does the limit on wrong passwords. The others are in the database.
+
+Codes and attempts are claimed with a single conditional `UPDATE`, so two requests sent at the same moment can't both use the same code or slip past a limit. That's in [`utils/attempts.ts`](https://github.com/Link2Twenty/strapi-identity/blob/main/server/src/utils/attempts.ts).
+
+## When something goes wrong
+
+The plugin refuses access when it can't be sure. Keep that in mind when you change it:
+
+- Strapi doesn't start if the plugin couldn't attach to `POST /login` and `POST /reset-password`.
+- If the database can't be reached to check someone's MFA, the request gets a `503`.
+- If a token can't be validated during sign-in, the sign-in fails.
+- If a secret can't be decrypted, codes for it are rejected.
+
+## The admin panel
+
+[`admin/src/index.ts`](https://github.com/Link2Twenty/strapi-identity/blob/main/admin/src/index.ts) registers everything:
+
+- `settings` is the settings page, added with Strapi's own API.
+- `public/VerifyPage.tsx` asks for a code, and `pages/EnforcedPage.tsx` asks people to set up MFA.
+- `injection` has the sections on the profile and user pages.
+
+Strapi doesn't let plugins add sections to the profile and user pages, so the plugin uses [strapi-admin-portal](https://www.npmjs.com/package/strapi-admin-portal) and a CSS selector to place them, so check those two pages after a Strapi update.

@@ -1,0 +1,49 @@
+---
+title: Helping someone who has lost access
+description: Reset another user's MFA so that they can sign in and set it up again.
+---
+
+Someone who has lost their phone can sign in with a recovery code. If they don't have any left, an administrator can reset their MFA.
+
+## Reset someone's MFA
+
+Make sure that it's really them who is asking, for example by calling them. After a reset, their password is all that's needed to sign in.
+
+1. Go to **Settings** > **Administration Panel** > **Users** and open the user.
+2. Under **Two-Factor Authentication**, click **Reset** and confirm.
+
+<Screenshot
+  name="admin-reset"
+  alt="The Two-Factor Authentication section on a user's page, with a Reset button"
+/>
+
+This turns off MFA for the user and signs them out everywhere. They can then sign in with only their password, and set up MFA again. If MFA is required for them and their grace period has ended, they have to do that straight away.
+
+## Who can reset MFA
+
+You need the plugin's **Read** and **Update** [permissions](../settings/#permissions), and Strapi's permissions to read and update users. Without all of them, you don't see the **Reset** button.
+
+There are two limits, whatever your permissions are:
+
+- Only a Super Admin can reset another Super Admin.
+- Nobody can reset their own MFA this way. To turn it off, use the profile page and a code.
+
+## If nobody can sign in
+
+If your only Super Admin has lost their phone and their recovery codes, nobody can reset them from the admin panel. Someone with access to the server can do it from Strapi's console instead:
+
+1. Back up the database.
+2. Stop Strapi, because the console uses the same port.
+3. Run `npm run strapi console` in your project, and wait for the prompt.
+4. Run this with the user's email address. It does the same as the **Reset** button:
+
+   ```js
+   await (async (email) => {
+     const user = await strapi.db.query('admin::user').findOne({ where: { email } });
+     await strapi.service('plugin::strapi-identity.admin').reset(String(user.id));
+   })('you@example.com');
+   ```
+
+5. Type `.exit`, and start Strapi again.
+
+They can now sign in with only their password, and set up MFA again. To avoid this, have at least two Super Admins.

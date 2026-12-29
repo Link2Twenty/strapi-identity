@@ -1,0 +1,32 @@
+---
+import type { GetStaticPaths } from 'astro';
+import { getCollection, render } from 'astro:content';
+
+import Docs from '../../layouts/Docs.astro';
+import Note from '../../components/Note.astro';
+import Screenshot from '../../components/Screenshot.astro';
+import Table from '../../components/Table.astro';
+import { docsMenu } from '../../site';
+
+export const getStaticPaths = (async () => {
+  const listed = docsMenu.flatMap(({ pages }) => pages);
+  const entries = await getCollection('docs');
+
+  const unlisted = entries.filter(({ id }) => !listed.includes(id)).map(({ id }) => id);
+  const missing = listed.filter((id) => !entries.some((entry) => entry.id === id));
+  if (unlisted.length > 0 || missing.length > 0) {
+    throw new Error(
+      `docsMenu in src/site.ts doesn't match src/content/docs. Not in the menu: ${unlisted.join(', ') || 'none'}. In the menu without a file: ${missing.join(', ') || 'none'}.`
+    );
+  }
+
+  return entries.map((entry) => ({ params: { id: entry.id }, props: { entry } }));
+}) satisfies GetStaticPaths;
+
+const { entry } = Astro.props;
+const { Content, headings } = await render(entry);
+---
+
+<Docs entry={entry} headings={headings}>
+  <Content components={{ Note, Screenshot, table: Table }} />
+</Docs>

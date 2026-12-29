@@ -43,6 +43,7 @@ type RuleRowProps = {
   /** What the role starts with when it gets a rule of its own. The default rule doesn't have this. */
   defaultRule?: Rule;
   emailEnabled: boolean;
+  disabled: boolean;
   onChange: (rule: Rule | undefined) => void;
 };
 
@@ -54,6 +55,7 @@ const RuleRow = ({
   rule,
   defaultRule,
   emailEnabled,
+  disabled,
   onChange,
 }: RuleRowProps) => {
   const { formatMessage } = useIntl();
@@ -99,6 +101,7 @@ const RuleRow = ({
             <SingleSelect
               value={rule ? (rule.enforce ? 'required' : 'optional') : 'default'}
               onChange={handleRequirementChange}
+              disabled={disabled}
             >
               {defaultRule && (
                 <SingleSelectOption value="default">
@@ -135,6 +138,7 @@ const RuleRow = ({
               </Field.Label>
               <NumberInput
                 value={rule.grace_days}
+                disabled={disabled}
                 onValueChange={(value) =>
                   onChange({
                     ...rule,
@@ -157,6 +161,7 @@ const RuleRow = ({
               </Field.Label>
               <Toggle
                 checked={rule.allow_email}
+                disabled={disabled}
                 onChange={({ target }) => onChange({ ...rule, allow_email: target.checked })}
                 offLabel={formatMessage({
                   id: 'app.components.ToggleCheckbox.off-label',
@@ -179,13 +184,21 @@ type EnforcementRulesProps = {
   rules: Rules;
   roles: Role[];
   emailEnabled: boolean;
+  /** Shows the rules without letting the user change them */
+  disabled: boolean;
   onChange: (rules: Rules) => void;
 };
 
 /**
  * Lets an administrator choose who has to use MFA, with a default and rules for each role.
  */
-const EnforcementRules = ({ rules, roles, emailEnabled, onChange }: EnforcementRulesProps) => {
+const EnforcementRules = ({
+  rules,
+  roles,
+  emailEnabled,
+  disabled,
+  onChange,
+}: EnforcementRulesProps) => {
   const { formatMessage } = useIntl();
 
   const setRoleRule = (code: string, rule: Rule | undefined) => {
@@ -230,6 +243,7 @@ const EnforcementRules = ({ rules, roles, emailEnabled, onChange }: EnforcementR
         name={formatMessage({ id: getTranslation('rules.default'), defaultMessage: 'Default' })}
         rule={rules.default}
         emailEnabled={emailEnabled}
+        disabled={disabled}
         onChange={(rule) => rule && onChange({ ...rules, default: rule })}
       />
 
@@ -247,6 +261,7 @@ const EnforcementRules = ({ rules, roles, emailEnabled, onChange }: EnforcementR
           rule={rules.roles[code]}
           defaultRule={rules.default}
           emailEnabled={emailEnabled}
+          disabled={disabled}
           onChange={(rule) => setRoleRule(code, rule)}
         />
       ))}

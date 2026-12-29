@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { url } from '../site';
+---
+
+<Base title="Page not found | Strapi Identity" description="This page doesn't exist.">
+  <main id="content" class="wide not-found">
+    <h1>Page not found</h1>
+    <p>
+      Try the <a href={url('docs/getting-started/')}>docs</a> or go back to the
+      <a href={url()}>home page</a>.
+    </p>
+  </main>
+</Base>

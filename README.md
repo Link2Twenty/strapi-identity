@@ -71,6 +71,8 @@ It also matches Strapi's design, works on mobile, and is translated into more th
 
 > [!NOTE]
 > The plugin protects **admin panel** accounts. It doesn't add MFA for the users of your website or app, such as those from the Users & Permissions plugin.
+>
+> SSO from other plugins isn't supported. With `strapi-plugin-oidc` installed, users who have set up MFA can't sign in.
 
 ## Configuration
 
@@ -103,8 +105,8 @@ The **Default** rule applies to every role, unless you give a role its own rule.
 
 Go to **Settings** -> **Administration Panel** -> **Roles** to choose who can manage the plugin:
 
-- `plugin::strapi-identity.settings.read`: view the settings.
-- `plugin::strapi-identity.settings.update`: change the settings. This includes turning MFA off for everyone, so only give it to people you trust with that.
+- `plugin::strapi-identity.settings.read`: see the settings.
+- `plugin::strapi-identity.settings.update`: change the settings, which needs `settings.read` as well. This includes turning MFA off for everyone, so only give it to people you trust with that.
 
 Users don't need either permission to set up MFA on their own account. The setup screens use `GET /strapi-identity/options`, which any signed-in admin can call. It only returns what applies to them, such as whether they have to set up MFA and by when.
 
@@ -168,12 +170,28 @@ Your profile shows how many recovery codes you have left. To get a new set, choo
 
 ### Resetting MFA for someone else
 
-You need the plugin's `settings.update` permission and Strapi's permission to update users. Only a Super Admin can reset another Super Admin, and nobody can reset their own MFA this way.
+You need both of the plugin's [permissions](#permissions), and Strapi's permissions to read and update users. Only a Super Admin can reset another Super Admin, and nobody can reset their own MFA this way.
 
 1. Go to **Settings** -> **Administration Panel** -> **Users** and open the user.
 2. Under **Two-Factor Authentication**, click **Reset**.
 
 This turns off MFA for the user and signs them out everywhere. They can then sign in with only their password, and set up MFA again.
+
+If your only Super Admin is locked out, someone with access to the server can reset them from Strapi's console:
+
+1. Back up the database.
+2. Stop Strapi, because the console uses the same port.
+3. Run `npm run strapi console` in your project, and wait for the prompt.
+4. Run this with the user's email address:
+
+   ```js
+   await (async (email) => {
+     const user = await strapi.db.query('admin::user').findOne({ where: { email } });
+     await strapi.service('plugin::strapi-identity.admin').reset(String(user.id));
+   })('you@example.com');
+   ```
+
+5. Type `.exit`, and start Strapi again.
 
 ## Upgrading from 0.8.x
 

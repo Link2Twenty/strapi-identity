@@ -1,0 +1,68 @@
+---
+title: Settings
+description: Every option on the Strapi Identity settings page, and the permissions that control it.
+---
+
+Go to **Settings** > **Global Settings** > **Strapi Identity**. The settings are stored in the database, so each environment has its own.
+
+## Two-Factor Authentication
+
+| Setting         | What it does                                                                       |
+| --------------- | ---------------------------------------------------------------------------------- |
+| **Enabled**     | Turns MFA on or off for the whole project.                                         |
+| **Issuer Name** | The name that authenticator apps show next to the code. It is **Strapi** at first. |
+
+A new issuer name only applies to people who set up MFA after you change it. Apps keep the name they were set up with.
+
+<Note type="warning">
+
+Turning **Enabled** off deletes everyone's MFA setup. If you turn it back on, they have to set up MFA again.
+
+</Note>
+
+## Enforcement rules
+
+These decide who has to use MFA. They have [their own page](../enforcement-rules/).
+
+## Email settings
+
+Email passcodes are an alternative to authenticator apps. They need a [Strapi email provider](https://docs.strapi.io/cms/features/email) that can send emails.
+
+<Screenshot
+  name="email-settings"
+  alt="The email settings, with fields for the sender, subject and content of the passcode email"
+/>
+
+| Setting                   | What it does                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| **Enabled**               | Lets people use email passcodes.                                                  |
+| **Sender name**           | The name of the sender. It is only used if there is a sender email.               |
+| **Sender email**          | The address of the sender. If it is empty, your email provider's default is used. |
+| **Response email**        | Where replies go.                                                                 |
+| **Subject**               | The subject of the email.                                                         |
+| **Accessibility Message** | The plain text version of the email.                                              |
+| **Message**               | The HTML version of the email.                                                    |
+
+You can use these placeholders in the message:
+
+- `<%= OTP %>` is the passcode. Keep it in both versions, or some people won't see their code.
+- `<%= YEAR %>` is the current year. It only works in the HTML version.
+
+The default message ends with "Your Company Name", so change that before you turn email passcodes on. Passcodes expire after 10 minutes.
+
+<Note type="warning">
+
+Turning email passcodes off removes MFA from everyone who uses them. Until they set up an authenticator app, they can sign in with only their password, unless a rule requires MFA for them.
+
+</Note>
+
+## Permissions
+
+To let a role manage these settings, go to **Settings** > **Administration Panel** > **Roles**, open the role and find **Strapi identity** on the **Plugins** tab.
+
+| Permission | Action                                    | What it allows                                      |
+| ---------- | ----------------------------------------- | --------------------------------------------------- |
+| **Read**   | `plugin::strapi-identity.settings.read`   | Seeing the settings.                                |
+| **Update** | `plugin::strapi-identity.settings.update` | Changing the settings. This needs **Read** as well. |
+
+Someone who can update the settings can also turn MFA off for everyone, so only give this to people you trust with that. Users don't need either permission to set up MFA on their own account.

@@ -4,6 +4,7 @@ updates:
     directories:
       - /
       - /playground
+      - /website
     schedule:
       interval: weekly
     commit-message:

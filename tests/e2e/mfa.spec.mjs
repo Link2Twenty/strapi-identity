@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { Secret, TOTP } from 'otpauth';
@@ -16,6 +17,29 @@ const login = async (page, email) => {
 };
 
 const expectDashboard = (page) => expect(page).toHaveURL(/\/admin\/?$/);
+
+// Creates a user whose only role has the given permissions, and returns their email address
+const createUserWithPermissions = async (request, actions) => {
+  const send = async (method, url, data, token) => {
+    const headers = token ? { authorization: `Bearer ${token}` } : {};
+    const response = await request.fetch(url, { method, data, headers });
+    expect(response.ok(), `${method} ${url} returned ${response.status()}`).toBe(true);
+    return (await response.json()).data;
+  };
+
+  const { token } = await send('POST', '/admin/login', { email: 'admin@example.com', password });
+  const name = `Role ${crypto.randomUUID()}`;
+  const role = await send('POST', '/admin/roles', { name, description: '' }, token);
+  const permissions = actions.map((action) => ({ action, subject: null, conditions: [] }));
+  await send('PUT', `/admin/roles/${role.id}/permissions`, { permissions }, token);
+
+  const email = `${crypto.randomUUID()}@example.com`;
+  const profile = { firstname: 'Test', lastname: 'User' };
+  const user = await send('POST', '/admin/users', { ...profile, email, roles: [role.id] }, token);
+  const { registrationToken } = user;
+  await send('POST', '/admin/register', { registrationToken, userInfo: { ...profile, password } });
+  return email;
+};
 
 test('asks enrolled users for a code when they log in', async ({ page }) => {
   const user = seededUser('mfa@example.com');
@@ -140,4 +164,47 @@ test("resets another user's MFA from their settings page", async ({ page }) => {
   await page.evaluate(() => localStorage.clear());
   await login(page, user.email);
   await expectDashboard(page);
+});
+
+test('shows the settings to a role with only the read permission, without letting them change anything', async ({
+  page,
+  request,
+}) => {
+  const email = await createUserWithPermissions(request, ['plugin::strapi-identity.settings.read']);
+  await login(page, email);
+  await expectDashboard(page);
+  await page.goto('/admin/settings');
+  await page.getByRole('link', { name: 'Strapi Identity' }).click();
+
+  const defaultRule = page.getByRole('group', { name: 'Default' });
+  await expect(defaultRule).toBeVisible();
+  await expect(defaultRule.getByRole('combobox')).toBeDisabled();
+  await expect(page.getByLabel('Issuer Name')).toHaveValue('Playground');
+
+  const fields = page.locator('main :is(input, textarea)');
+  for (const field of await fields.all()) await expect(field).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+});
+
+test('hides screens that a role has too few permissions for', async ({ page, request }) => {
+  const email = await createUserWithPermissions(request, [
+    'plugin::strapi-identity.settings.update',
+    'admin::users.read',
+  ]);
+  await login(page, email);
+  await expectDashboard(page);
+
+  // Loading the settings needs the read permission too
+  await page.goto('/admin/settings/strapi-identity');
+  await expect(
+    page.getByText("You don't have the permissions to access that content")
+  ).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Users' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Strapi Identity' })).toHaveCount(0);
+
+  await page.getByRole('link', { name: 'Users' }).click();
+  await page.getByRole('gridcell', { name: 'mfa@example.com' }).click();
+  await expect(page.getByLabel(/^First name/)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('heading', { name: 'Two-Factor Authentication' })).toHaveCount(0);
 });

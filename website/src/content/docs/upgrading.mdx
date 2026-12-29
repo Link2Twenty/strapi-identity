@@ -1,0 +1,25 @@
+---
+title: Upgrading
+description: What to do before you move to a new version of Strapi Identity.
+---
+
+Read the [changelog](https://github.com/Link2Twenty/strapi-identity/blob/main/CHANGELOG.md) before every update. The steps on this page are only for projects that are still on 0.8.x.
+
+## From 0.8.x
+
+1. Update Strapi to `5.67.0` or later.
+2. Back up your database. The plugin encrypts authenticator secrets as people sign in, and 0.8.x can't read them if you go back.
+3. Set an [encryption key](../encryption-key/) before you deploy, if you don't have one.
+4. Update the plugin, rebuild the admin panel and restart Strapi.
+
+## What changes for your users
+
+- **People with MFA have to sign in again.** Older sessions have no record of passing MFA, so they are rejected.
+- **Authenticator apps and recovery codes keep working.** A stored secret stays unencrypted until its owner next enters a valid code from their app.
+- **Resetting a password now needs a code** for people with MFA.
+
+## If Strapi doesn't start
+
+The plugin stops Strapi from starting if it can't protect the sign-in and password reset routes. This is deliberate, so that MFA never turns off without anyone noticing.
+
+If you see `Failed to intercept required Strapi admin authentication routes` in the logs, check that you're on a supported version of Strapi. If you are, [open an issue](https://github.com/Link2Twenty/strapi-identity/issues) with your Strapi and plugin versions.
