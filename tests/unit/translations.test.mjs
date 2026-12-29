@@ -34,6 +34,22 @@ describe('Translations', () => {
     );
   });
 
+  it("looks up the plugin's own keys with getTranslation", () => {
+    const bare = fs
+      .readdirSync(adminSrc, { recursive: true })
+      .filter((file) => /\.tsx?$/.test(file))
+      .flatMap((file) => {
+        const source = fs.readFileSync(path.join(adminSrc, file), 'utf8');
+        return [...source.matchAll(/\bid:\s*'([^']+)'/g)].map(([, key]) => key);
+      });
+
+    // Without the plugin's prefix, Strapi finds no translation and always shows the English text
+    assert.deepEqual(
+      bare.filter((key) => key in english),
+      []
+    );
+  });
+
   for (const file of otherLocales) {
     it(`has the same keys and placeholders in ${file} as in en.json`, () => {
       const locale = readLocale(file);

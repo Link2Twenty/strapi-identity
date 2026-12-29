@@ -548,7 +548,7 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'settings.accessibility_message',
+                            id: getTranslation('settings.accessibility_message'),
                             defaultMessage: 'Accessibility Message',
                           })}
                         </Field.Label>
