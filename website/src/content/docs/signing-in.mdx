@@ -1,0 +1,68 @@
+---
+title: Setting up and signing in
+description: Set up an authenticator app or email passcodes, sign in with a code and look after your recovery codes.
+---
+
+This page is for anyone who uses the admin panel, so you can share it with your team.
+
+## Set up an authenticator app
+
+You need an app that generates codes, such as Google Authenticator, Authy or 1Password.
+
+1. Click your avatar, then **Profile**.
+2. Under **Two-Factor Authentication**, turn on **Enable Two-Factor Authentication**.
+3. Enter your password. If you only sign in with SSO and have no password, you skip this step.
+4. Scan the QR code with your app. If you can't scan it, type the text below it into the app.
+5. Enter the 6-digit code from your app, and click **Confirm**. You have 10 minutes to do this.
+
+<Screenshot
+  name="setup"
+  alt="The setup window, with a QR code to scan and a field for the six-digit code from the app"
+/>
+
+You're then signed out on any other devices.
+
+## Save your recovery codes
+
+When you finish setting up an authenticator app, you get eight recovery codes. Save them somewhere safe, such as a password manager. You won't see them again.
+
+<Screenshot name="recovery-codes" alt="Eight recovery codes, with a reminder to save them" />
+
+Each one works once, in place of a code from your app.
+
+## Set up email passcodes
+
+If your administrator allows it, you can get codes by email. On your profile, turn on **Enable Email OTP**, enter your password, and then enter the code from the email.
+
+You can use an authenticator app or email passcodes, but only one of them at a time. Email passcodes don't come with recovery codes.
+
+## Sign in
+
+1. Enter your email and password as usual.
+2. Enter the code from your app or email within 5 minutes. After that, you have to enter your password again.
+
+<Screenshot
+  name="verify"
+  alt="The page that asks for a verification code, with a link to use a recovery code"
+/>
+
+If you don't have your phone, choose **Use recovery code**. If an email doesn't arrive, choose **Resend code**. You can do that once a minute.
+
+After five wrong codes in a row, your account stops accepting codes for 15 minutes.
+
+## Replace your recovery codes
+
+Your profile shows how many recovery codes you have left.
+
+<Screenshot
+  name="profile-enabled"
+  alt="The Two-Factor Authentication section of a profile, showing 8 of 8 recovery codes left"
+/>
+
+To get a new set, click **Generate new codes** and enter a code from your app, or one of your remaining recovery codes. All of your old codes stop working.
+
+## Turn MFA off
+
+On your profile, turn off the method you use and enter a code to confirm. If MFA is required for your role and your grace period has ended, you have to set it up again before you can carry on.
+
+To move to a new phone, turn MFA off while you still have the old one, and then set it up again on the new one.

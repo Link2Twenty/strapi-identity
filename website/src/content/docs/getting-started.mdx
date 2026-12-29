@@ -1,0 +1,74 @@
+---
+title: Getting started
+description: Install Strapi Identity, turn it on and set up MFA for your own account.
+---
+
+You need Strapi `5.67.0` or later. If you already use an older version of the plugin, read [Upgrading](../upgrading/) first.
+
+## Install the plugin
+
+1. Add the package to your Strapi project:
+
+   ```bash
+   npm install strapi-identity
+   ```
+
+   With Yarn, run `yarn add strapi-identity` instead.
+
+2. Turn the plugin on in `config/plugins.ts`:
+
+   ```ts
+   export default {
+     // ...
+     'strapi-identity': {
+       enabled: true,
+     },
+     // ...
+   };
+   ```
+
+3. Check that `config/admin.ts` has an [encryption key](../encryption-key/). New Strapi projects usually do. If yours doesn't, add one before anyone sets up MFA.
+
+4. Rebuild the admin panel and restart Strapi:
+
+   ```bash
+   npm run build
+   npm run start
+   ```
+
+## Turn on MFA
+
+Installing the plugin doesn't change how anyone signs in. That starts when you turn MFA on:
+
+1. Go to **Settings** > **Global Settings** > **Strapi Identity**.
+2. Set **Enabled** to true.
+3. Set **Issuer Name** to something your team will recognise in their authenticator app, such as the name of your project.
+4. Click **Save**.
+
+<Screenshot
+  name="settings"
+  alt="The Strapi Identity settings page, with MFA enabled, an issuer name and the enforcement rules"
+/>
+
+MFA is optional at first, so people can choose whether to set it up. To require it, change the [enforcement rules](../enforcement-rules/).
+
+## Set up your own account
+
+Try it on your own account before you ask anyone else to:
+
+1. Click your avatar, then **Profile**.
+2. Under **Two-Factor Authentication**, turn on **Enable Two-Factor Authentication**.
+3. Follow the steps in [Setting up and signing in](../signing-in/#set-up-an-authenticator-app), and save your recovery codes.
+4. Sign out, then sign in again. Strapi now asks for a code after your password.
+
+<Note type="warning">
+
+Keep a second Super Admin account while you try things out. Nobody can reset their own MFA, and only a Super Admin can reset another Super Admin.
+
+</Note>
+
+## What the plugin covers
+
+The plugin protects **admin panel** accounts. It doesn't add MFA for the users of your website or app, such as those from the Users & Permissions plugin.
+
+It works with password sign-ins, password resets and Strapi's own Enterprise SSO. Plugins that add another way to sign in, such as community SSO plugins, aren't supported.

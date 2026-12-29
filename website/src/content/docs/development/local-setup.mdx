@@ -1,0 +1,58 @@
+---
+title: Running it locally
+description: Start the playground, a small Strapi app with the plugin installed, and sign in as one of its test users.
+---
+
+You need Node.js 22 or 24. Clone [the repository](https://github.com/Link2Twenty/strapi-identity), then run these from its root folder:
+
+```bash
+npm install
+npm run dev
+```
+
+This starts the playground, a small Strapi app with the plugin installed, on `http://localhost:1337/admin`. The first run sets it up, which takes a minute or so.
+
+After that, the plugin is rebuilt whenever you change its source. Changes in `server` restart Strapi, and changes in `admin` reload the page in your browser.
+
+To use another port, change `PORT` in `playground/.env`.
+
+## Test users
+
+A new playground has MFA turned on and these users. They all have the password `Password123!`.
+
+| Email                   | Role        | MFA                                                                 |
+| ----------------------- | ----------- | ------------------------------------------------------------------- |
+| `admin@example.com`     | Super Admin | Not set up                                                          |
+| `mfa@example.com`       | Editor      | Authenticator app. The recovery codes are `recover1` to `recover4`. |
+| `lostphone@example.com` | Editor      | Authenticator app, with no recovery codes. Good for trying a reset. |
+| `author@example.com`    | Author      | Not set up                                                          |
+
+To sign in as someone with an authenticator app, get their current code with:
+
+```bash
+npm run playground:otp
+```
+
+Each code and each recovery code works once.
+
+## Start again with a new database
+
+Stop the playground, then run:
+
+```bash
+npm run playground:reset
+```
+
+The next `npm run dev` creates the database and the users again.
+
+## Emails
+
+The playground prints every email in the terminal, including passcodes. If a mail catcher such as [Mailpit](https://mailpit.axllent.org) is running on `127.0.0.1:1025`, emails go there too.
+
+## Debugging the server
+
+```bash
+npm run dev -- --inspect
+```
+
+Then start **Attach to the playground** in VS Code. In another debugger, connect to `127.0.0.1:9230`.

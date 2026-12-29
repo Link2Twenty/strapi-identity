@@ -66,6 +66,10 @@
     "playground:build": "npm --prefix playground run build",
     "playground:reset": "node scripts/reset-playground.mjs",
     "playground:otp": "node scripts/playground-otp.mjs",
+    "website": "npm --prefix website run dev",
+    "website:build": "npm --prefix website run build",
+    "prewebsite:screenshots": "node scripts/prepare-tests.mjs --playground && playwright install chromium && npm run playground:build",
+    "website:screenshots": "node website/scripts/screenshots.mjs",
     "preversion": "npm run check",
     "postversion": "git push && git push --tags",
     "prepublishOnly": "npm run build && npm run verify"

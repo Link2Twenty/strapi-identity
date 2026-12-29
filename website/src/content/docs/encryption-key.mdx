@@ -1,0 +1,50 @@
+---
+title: Encryption key
+description: Set the key that encrypts authenticator secrets, and find out what happens if it changes.
+---
+
+Each authenticator app shares a secret with your project. The plugin encrypts those secrets in the database with Strapi's admin encryption key, so a copy of the database isn't enough to generate codes.
+
+## Set the key
+
+New Strapi projects usually have this already. If yours doesn't, add it to `config/admin.ts`:
+
+```ts
+export default ({ env }) => ({
+  // ...
+  secrets: {
+    encryptionKey: env('ENCRYPTION_KEY'),
+  },
+  // ...
+});
+```
+
+Then set `ENCRYPTION_KEY` in your environment to a long random value. This command makes one:
+
+```bash
+openssl rand -base64 32
+```
+
+## If you don't set a key
+
+The plugin still encrypts the secrets. It derives a key from `admin.auth.secret` (usually `ADMIN_JWT_SECRET`) and logs a warning when Strapi starts.
+
+You can add an encryption key later. Each secret is encrypted again with the new key the next time its owner enters a valid code from their app.
+
+## If the key changes or is lost
+
+Codes from people's authenticator apps stop working, because the plugin can no longer read their secrets.
+
+<Note type="warning">
+
+Back up `ENCRYPTION_KEY`, and don't change it while people have MFA set up. If you haven't set one, the same goes for `ADMIN_JWT_SECRET`: changing it to sign everyone out also breaks their authenticator codes.
+
+</Note>
+
+If it has already happened, put the old key back if you can. If you can't, each person has to set up MFA again:
+
+1. Sign in with a recovery code.
+2. Turn MFA off from the profile page, using a second recovery code.
+3. Set up MFA again.
+
+People without recovery codes need an [admin reset](../lost-access/#reset-someones-mfa). Email passcodes and recovery codes aren't affected, because they don't use the key.

@@ -1,0 +1,87 @@
+---
+import '@fontsource/poppins/latin-500.css';
+import '@fontsource/poppins/latin-600.css';
+import '@fontsource-variable/source-sans-3/wght.css';
+import '@fontsource-variable/jetbrains-mono/wght.css';
+import '../styles/global.css';
+
+import { repository, url } from '../site';
+
+interface Props {
+  title: string;
+  description: string;
+  wide?: boolean;
+}
+
+const { title, description, wide = false } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const inDocs = Astro.url.pathname.startsWith(url('docs/'));
+---
+
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" type="image/png" href={url('logo.png')} />
+  </head>
+  <body class:list={{ 'wide-layout': wide }}>
+    <a class="skip" href="#content">Skip to content</a>
+    <header class="site-header">
+      <div class="wide">
+        <a class="wordmark" href={url()}>
+          <img src={url('logo.png')} width="32" height="32" alt="" />
+          Strapi Identity
+        </a>
+        <nav aria-label="Main">
+          <a href={url('docs/getting-started/')} aria-current={inDocs ? 'true' : undefined}>Docs</a>
+          <a href={`${repository}/blob/main/CHANGELOG.md`}>Changelog</a>
+          <a href={repository}>GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <slot />
+
+    <footer class="site-footer">
+      <div class="wide">
+        <p>
+          A community plugin by Andrew Bone, released under the
+          <a href={`${repository}/blob/main/LICENSE`}>MIT licence</a>.
+        </p>
+        <ul>
+          <li><a href="https://www.npmjs.com/package/strapi-identity">npm</a></li>
+          <li><a href={`${repository}/issues`}>Report a bug</a></li>
+          <li><a href={`${repository}/security/policy`}>Report a security problem</a></li>
+        </ul>
+      </div>
+    </footer>
+
+    <script>
+      for (const block of document.querySelectorAll<HTMLPreElement>('pre.astro-code')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'copy';
+        button.textContent = 'Copy';
+        button.addEventListener('click', async () => {
+          await navigator.clipboard.writeText(block.querySelector('code')?.textContent ?? '');
+          button.textContent = 'Copied';
+          setTimeout(() => (button.textContent = 'Copy'), 2000);
+        });
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'code';
+        block.replaceWith(wrapper);
+        wrapper.append(block, button);
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,41 @@
+---
+// Shows a screenshot from src/assets/screenshots in the visitor's colour scheme. The files are
+// lossless and twice the size they are shown at, and re-encoding them would only make them bigger.
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  name: string;
+  alt: string;
+  priority?: boolean;
+  frame?: boolean;
+}
+
+const { name, alt, priority = false, frame = true } = Astro.props;
+
+const files = import.meta.glob<{ default: ImageMetadata }>('../assets/screenshots/*.webp', {
+  eager: true,
+});
+
+const load = (theme: 'light' | 'dark') => {
+  const file = files[`../assets/screenshots/${name}-${theme}.webp`];
+  if (!file) throw new Error(`There is no ${theme} screenshot called "${name}"`);
+  return file.default;
+};
+
+const light = load('light');
+const dark = load('dark');
+---
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset={dark.src} />
+  <img
+    class:list={['screenshot', { framed: frame }]}
+    src={light.src}
+    width={light.width / 2}
+    height={light.height / 2}
+    alt={alt}
+    loading={priority ? 'eager' : 'lazy'}
+    fetchpriority={priority ? 'high' : undefined}
+    decoding="async"
+  />
+</picture>

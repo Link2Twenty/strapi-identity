@@ -1,0 +1,31 @@
+---
+import { getCollection } from 'astro:content';
+
+import { docsMenu, url } from '../site';
+
+interface Props {
+  current: string;
+}
+
+const { current } = Astro.props;
+const titles = new Map((await getCollection('docs')).map(({ id, data }) => [id, data.title]));
+---
+
+<nav class="docs-menu" aria-label="Documentation">
+  {
+    docsMenu.map(({ title, pages }) => (
+      <section>
+        <h2>{title}</h2>
+        <ul>
+          {pages.map((id) => (
+            <li>
+              <a href={url(`docs/${id}/`)} aria-current={id === current ? 'page' : undefined}>
+                {titles.get(id)}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))
+  }
+</nav>

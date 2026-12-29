@@ -1,0 +1,75 @@
+---
+title: Making changes
+description: Where things are, how to test your changes, and how to translate, document and release them.
+---
+
+## Where things are
+
+| Folder       | What's in it                                           |
+| ------------ | ------------------------------------------------------ |
+| `server/src` | The Strapi server part of the plugin                   |
+| `admin/src`  | The React screens and the translations                 |
+| `playground` | The Strapi app that you [run locally](../local-setup/) |
+| `tests`      | Unit, integration and browser tests                    |
+| `scripts`    | What the npm scripts for development and testing run   |
+| `website`    | This website                                           |
+
+## Check your changes
+
+Before you open a pull request, run:
+
+```bash
+npm run check
+```
+
+It checks formatting, lints, checks types, runs the unit and integration tests, and verifies the package. You can also run each part on its own:
+
+| Command                    | What it does                                                            |
+| -------------------------- | ----------------------------------------------------------------------- |
+| `npm run format`           | Formats every file.                                                     |
+| `npm run lint`             | Runs ESLint.                                                            |
+| `npm run test:ts`          | Checks types.                                                           |
+| `npm test`                 | Runs the unit tests with a mocked Strapi.                               |
+| `npm run test:integration` | Starts the playground with a temporary database and tests it over HTTP. |
+| `npm run test:e2e`         | Tests the playground's admin panel in Chromium.                         |
+
+The browser tests aren't part of `npm run check`, but they run on every pull request. If Chromium doesn't start on Linux, install the libraries it needs with `sudo npx playwright install-deps chromium`.
+
+The test commands rebuild the plugin if you have changed it. Stop `npm run dev` before you run the integration or browser tests, because they use the same playground files.
+
+To run one integration test, use part of its name. This doesn't rebuild the plugin, so run `npm run test:integration` once first.
+
+```bash
+node --test --test-name-pattern="password reset" tests/integration/security.test.mjs
+```
+
+## Translations
+
+The text is in `admin/src/translations`, with one file for each language. When you add a key, add it to all of them.
+
+If you can't translate it, add it to `en.json` only, and list the key under `UNTRANSLATED` in `tests/unit/translations.test.mjs`. People then see the English text until someone translates it.
+
+## This website
+
+The site is built with [Astro](https://astro.build), and the docs are MDX files in `website/src/content/docs`. To see your changes as you make them:
+
+```bash
+npm --prefix website install
+npm run website
+```
+
+New pages also need a line in `website/src/site.ts`, which sets the order of the menu.
+
+If you change how a screen looks, take the screenshots again. This uses the playground with a temporary database, and saves light and dark versions of each one:
+
+```bash
+npm run website:screenshots
+```
+
+The site is published when a change to `website` reaches `main`.
+
+## Releasing
+
+1. Move the changes under **Unreleased** in `CHANGELOG.md` to a new version, and commit.
+2. Run `npm version <patch|minor|major>`. It runs `npm run check` first, then pushes the commit and tag.
+3. Run `npm publish`. It makes a new build before publishing.

@@ -1,0 +1,131 @@
+---
+title: HTTP API
+description: The endpoints that the admin panel uses, with what they accept and return.
+---
+
+These are the endpoints behind the plugin's screens. They can change between releases, so check the [changelog](https://github.com/Link2Twenty/strapi-identity/blob/main/CHANGELOG.md) if you call them yourself.
+
+Every path starts with `/strapi-identity`. Requests and responses are JSON, and a successful response has this shape:
+
+```json
+{ "data": {}, "error": null }
+```
+
+[Errors](#errors) have a different shape.
+
+## Authentication
+
+Send the session token that you get when you sign in as `Authorization: Bearer <token>`. [Admin API tokens](../../api-tokens/) can't call these endpoints, so that a leaked token can't change anyone's MFA.
+
+The endpoints for [signing in](#signing-in) are different. They use the `strapi_admin_mfa` cookie, which `POST /admin/login` sets when a code is needed.
+
+## Signing in
+
+| Endpoint              | Body   | Returns                                                                                      |
+| --------------------- | ------ | -------------------------------------------------------------------------------------------- |
+| `GET /verify/info`    |        | `mfaType`, which is `totp` or `email`                                                        |
+| `POST /verify`        | `code` | `token`, `accessToken` (the same value) and `rememberMe`. Also sets Strapi's refresh cookie. |
+| `POST /verify/resend` |        | A message. Sends another email passcode.                                                     |
+
+`code` can be a code from an authenticator app, a recovery code or an email passcode.
+
+## Your own MFA
+
+| Endpoint                      | Body                 | Returns                                                       |
+| ----------------------------- | -------------------- | ------------------------------------------------------------- |
+| `GET /status`                 |                      | `status` (`full` or `null`), `type` and `recovery_codes_left` |
+| `GET /options`                |                      | What applies to the user. See [below](#options).              |
+| `POST /enable`                | `enable`, `password` | `uri` for the QR code, and `secret`                           |
+| `POST /setup`                 | `code`               | `recoveryCodes`                                               |
+| `POST /enable-email`          | `password`           | A message. Sends an email passcode.                           |
+| `POST /setup-email`           | `code`               | A message                                                     |
+| `POST /recovery-codes`        | `code`               | `recoveryCodes`, which replace the old ones                   |
+| `POST /disable-email/request` |                      | A message. Sends the passcode that `/disable` needs.          |
+| `POST /disable`               | `code`               | A message                                                     |
+
+Setting up an authenticator app takes two calls. `POST /enable` with `enable` set to `true` creates a secret, and `POST /setup` turns MFA on once a code from the app is right. To cancel in between, call `POST /enable` with `enable` set to `false`.
+
+### Options
+
+`GET /options` tells a user what they can or have to do, without needing permission to read the settings.
+
+| Field            | Description                                                                       |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `enabled`        | Whether MFA is on for the project.                                                |
+| `enforce`        | Whether the user's roles require MFA.                                             |
+| `email_enabled`  | Whether the user can use email passcodes.                                         |
+| `setup_required` | Whether they still have to set up MFA, or replace email passcodes.                |
+| `grace_until`    | When their grace period ends, or `null` if they have none left or don't need one. |
+| `has_password`   | Whether they have a password. Setup only asks for it if they do.                  |
+
+## Settings and other users
+
+| Endpoint                 | Needs permission to              | Description                                       |
+| ------------------------ | -------------------------------- | ------------------------------------------------- |
+| `GET /config/enabled`    | Nothing extra                    | Whether MFA is on.                                |
+| `GET /config`            | Read settings                    | All of the settings.                              |
+| `PUT /config`            | Update settings                  | Changes the settings that are in the body.        |
+| `GET /config/roles`      | Read settings                    | The `code`, `name` and `usersCount` of each role. |
+| `GET /admin/user/:id`    | Read settings and read users     | Whether the user has set up MFA.                  |
+| `DELETE /admin/user/:id` | Update settings and update users | [Resets](../../lost-access/) the user's MFA.      |
+
+### Settings
+
+`PUT /config` only changes the fields that you send, but it replaces `role_rules` as a whole.
+
+| Field                                                                     | Type    | Description                                                                 |
+| ------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------- |
+| `enabled`                                                                 | boolean | Setting this to `false` deletes everyone's MFA setup.                       |
+| `issuer`                                                                  | string  | The name shown in authenticator apps.                                       |
+| `enforce`                                                                 | boolean | The default rule: whether MFA is required.                                  |
+| `enforce_grace_days`                                                      | integer | The default rule: from 0 to 365.                                            |
+| `enforce_allow_email`                                                     | boolean | The default rule: whether email passcodes are allowed.                      |
+| `role_rules`                                                              | array   | The rules for each role.                                                    |
+| `email_enabled`                                                           | boolean | Setting this to `false` removes MFA from everyone who uses email passcodes. |
+| `from_name`, `from_email`, `response_email`, `subject`, `text`, `message` | string  | The [email settings](../../settings/#email-settings).                       |
+
+Each rule needs all four fields, and `role` is the code of a role that exists:
+
+```json
+{
+  "role_rules": [
+    {
+      "role": "strapi-super-admin",
+      "enforce": true,
+      "grace_days": 7,
+      "allow_email": false
+    }
+  ]
+}
+```
+
+## Errors
+
+When the plugin rejects a request, `error` is a message in English:
+
+```json
+{ "data": null, "error": "Invalid MFA code" }
+```
+
+When one of Strapi's own checks rejects it, such as a missing permission, `error` is an object:
+
+```json
+{
+  "data": null,
+  "error": { "status": 403, "name": "PolicyError", "message": "Policy Failed", "details": {} }
+}
+```
+
+| Status | Meaning                                                                                                                                              |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | The code, password or a setting isn't valid.                                                                                                         |
+| `401`  | The session token is missing or no longer valid.                                                                                                     |
+| `403`  | The user doesn't have permission, or their role doesn't allow email passcodes. When signing in, the 5 minutes are up or the cookie was already used. |
+| `429`  | Too many attempts or requests. If you hit the request limit, `Retry-After` says how many seconds to wait.                                            |
+| `503`  | The plugin couldn't check the user's MFA.                                                                                                            |
+
+The [check on every request](../how-it-works/#checking-every-request) can also reject calls to the rest of the admin API, with the message `MFA verification required.` or `MFA setup required.`:
+
+```json
+{ "error": { "status": 403, "message": "MFA setup required." } }
+```

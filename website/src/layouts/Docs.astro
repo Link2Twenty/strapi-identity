@@ -1,0 +1,63 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import type { MarkdownHeading } from 'astro';
+import { getEntry } from 'astro:content';
+
+import DocsMenu from '../components/DocsMenu.astro';
+import Base from './Base.astro';
+import { docsMenu, repository, url } from '../site';
+
+interface Props {
+  entry: CollectionEntry<'docs'>;
+  headings: MarkdownHeading[];
+}
+
+const { entry, headings } = Astro.props;
+const { title, description } = entry.data;
+
+const order = docsMenu.flatMap(({ pages }) => pages);
+const nextId = order[order.indexOf(entry.id) + 1];
+const next = nextId ? await getEntry('docs', nextId) : undefined;
+
+const sections = headings.filter(({ depth }) => depth === 2);
+---
+
+<Base title={`${title} | Strapi Identity`} description={description} wide>
+  <div class="docs">
+    <details class="docs-menu-mobile">
+      <summary>All docs pages</summary>
+      <DocsMenu current={entry.id} />
+    </details>
+    <aside class="docs-sidebar">
+      <DocsMenu current={entry.id} />
+    </aside>
+
+    <main id="content">
+      <article class="prose">
+        <h1>{title}</h1>
+        <slot />
+      </article>
+      <footer class="docs-footer">
+        {next && <a href={url(`docs/${next.id}/`)}>Next: {next.data.title}</a>}
+        <a href={`${repository}/edit/main/website/src/content/docs/${entry.id}.mdx`}>
+          Edit this page
+        </a>
+      </footer>
+    </main>
+
+    {
+      sections.length > 1 && (
+        <nav class="toc" aria-labelledby="toc-title">
+          <h2 id="toc-title">On this page</h2>
+          <ul>
+            {sections.map(({ slug, text }) => (
+              <li>
+                <a href={`#${slug}`}>{text}</a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )
+    }
+  </div>
+</Base>

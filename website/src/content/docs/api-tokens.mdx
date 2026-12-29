@@ -1,0 +1,20 @@
+---
+title: Admin API tokens
+description: How MFA affects tokens that call the admin API.
+---
+
+Nothing can type a code for an API token, so tokens never ask for one. What happens depends on the token and its owner.
+
+| Token                                                   | What happens                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Admin token, and the owner has set up MFA               | It works without a code.                                                       |
+| Admin token, and MFA is optional for the owner          | It works.                                                                      |
+| Admin token, and the owner still has time to set up MFA | It works until their [grace period](../enforcement-rules/#grace-periods) ends. |
+| Admin token, and the owner is overdue to set up MFA     | Requests get a `403` with the message `MFA setup required.`                    |
+| Content API token                                       | Not affected.                                                                  |
+
+An admin token gets around MFA by design, so treat it like a password. Give it only the permissions it needs and an expiry date.
+
+## Before you require MFA
+
+If an integration uses an admin token, make sure that the owner has set up MFA before their grace period ends. Otherwise the integration stops working at the deadline. It starts working again as soon as they set up MFA, with the same token.

@@ -1,0 +1,50 @@
+---
+title: Enforcement rules
+description: Require MFA for everyone or for some roles, with a grace period, and choose who can use email passcodes.
+---
+
+Enforcement rules decide who has to use MFA. The **Default** rule applies to every role, unless you give a role a rule of its own.
+
+<Screenshot
+  name="rules"
+  alt="Enforcement rules: optional by default, required within 7 days for Super Admins without email passcodes, and required within 14 days for authors"
+/>
+
+| Setting                 | What it does                                                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Enforce MFA**         | **Optional** lets people choose. **Required** means they can't use the admin panel until they have set up MFA.      |
+| **Grace period (days)** | How long people can put off a required setup, up to 365 days. With `0`, they have to do it straight away.           |
+| **Allow Email OTP**     | Whether people can use email passcodes. You only see it when [email passcodes](../settings/#email-settings) are on. |
+
+## Grace periods
+
+A grace period starts when you turn the rule on, or when the account is created if that is later. It also starts again if you stop allowing email passcodes in the rule, or if you turn MFA off and on again for the whole project. Changing the number of days moves the deadline without starting again.
+
+Until the deadline, people see this page each time they sign in. They can choose **Set up later** to carry on.
+
+<Screenshot
+  name="enforced"
+  alt="The setup page during a grace period, with buttons to set up an authenticator app, set up email passcodes or do it later"
+/>
+
+After the deadline, **Set up later** is gone and the setup page is all they can use.
+
+## People with several roles
+
+The strictest part of each rule applies:
+
+- MFA is required if any of their roles requires it.
+- The earliest deadline counts.
+- Email passcodes have to be allowed for all of their roles.
+
+For example, take the rules in the screenshot above and someone who is both an Author and a Super Admin. They have 7 days to set up MFA, and have to use an authenticator app.
+
+## Moving people off email passcodes
+
+If a rule requires MFA and doesn't allow email passcodes, people who already use them have to switch to an authenticator app. They get the grace period to do it, and their email passcodes keep protecting them until they switch.
+
+If the rule is **Optional**, people who already use email passcodes can keep them. Nobody else can start using them.
+
+## API tokens
+
+Rules also affect [admin API tokens](../api-tokens/). Check those before you turn on a rule for someone whose token runs an integration.

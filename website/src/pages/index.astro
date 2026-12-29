@@ -1,0 +1,215 @@
+---
+import { Code } from 'astro:components';
+
+import Screenshot from '../components/Screenshot.astro';
+import Base from '../layouts/Base.astro';
+import { repository, url } from '../site';
+
+const themes = { light: 'github-light-high-contrast', dark: 'github-dark-high-contrast' } as const;
+
+const enableCode = `export default {
+  'strapi-identity': {
+    enabled: true,
+  },
+};`;
+---
+
+<Base
+  title="Strapi Identity: multi-factor authentication for Strapi 5"
+  description="A free, open source plugin that adds multi-factor authentication to the Strapi 5 admin panel, with rules for each role."
+>
+  <main id="content">
+    <section class="hero">
+      <div class="wide">
+        <div class="hero-text">
+          <h1>Multi-factor authentication for the Strapi admin panel</h1>
+          <p>
+            Strapi Identity asks for a code after the password, and you decide which roles have to
+            use it. It’s a free, open source plugin for Strapi 5, with no licence key and no user
+            limit.
+          </p>
+          <div class="hero-actions">
+            <a class="button" href="#get-started">Get started</a>
+            <a href={repository}>View the source on GitHub</a>
+          </div>
+        </div>
+        <Screenshot
+          name="verify"
+          alt="Strapi’s sign-in page asking for a six-digit verification code, with a link to use a recovery code"
+          priority
+          frame={false}
+        />
+      </div>
+    </section>
+
+    <section class="band coverage">
+      <div class="wide">
+        <div>
+          <h2>What asks for a code</h2>
+          <p>
+            Once someone has set up MFA, none of their sessions can use the admin panel until they
+            have entered a code.
+          </p>
+        </div>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">Signing in with a password</th>
+              <td>Asks for a code before the user is signed in.</td>
+            </tr>
+            <tr>
+              <th scope="row">Resetting a password</th>
+              <td>Also asks for a code. The reset link alone doesn’t sign anyone in.</td>
+            </tr>
+            <tr>
+              <th scope="row">Strapi’s Enterprise SSO</th>
+              <td>Asks for a code when the identity provider sends the user back.</td>
+            </tr>
+            <tr>
+              <th scope="row">Other signed-in devices</th>
+              <td>Signed out as soon as the user sets up MFA.</td>
+            </tr>
+            <tr>
+              <th scope="row">Admin API tokens</th>
+              <td>
+                Work without a code, but are blocked while their owner is
+                <a href={url('docs/api-tokens/')}>overdue to set up MFA</a>.
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Users of your website or app</th>
+              <td>Not covered. The plugin only protects admin panel accounts.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="band tinted rules">
+      <div class="wide">
+        <h2>Require it for some roles, or for everyone</h2>
+        <p class="lead">
+          Super Admins might need an authenticator app within a week, while authors get two weeks and
+          can use email instead. Anyone with several roles gets the strictest of their rules.
+        </p>
+        <div class="rules-screenshot">
+          <Screenshot
+            name="settings"
+            alt="The plugin’s settings page, with separate enforcement rules for the Super Admin, Editor and Author roles"
+          />
+        </div>
+        <div class="grace">
+          <Screenshot
+            name="enforced"
+            alt="A page saying that multi-factor authentication is required by 12 January 2027, with a Set up later button"
+          />
+          <div>
+            <h3>Grace periods give people time</h3>
+            <p>
+              They’re reminded each time they sign in, and can choose <b>Set up later</b> until the deadline.
+              After that, they have to set up MFA before they can carry on.
+            </p>
+            <p><a href={url('docs/enforcement-rules/')}>How the rules work</a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band people">
+      <div class="wide">
+        <Screenshot
+          name="setup"
+          alt="The setup window, with a QR code to scan and a field for the six-digit code from the app"
+        />
+        <div>
+          <h2>Setup happens on the profile page</h2>
+          <dl>
+            <dt>Authenticator apps</dt>
+            <dd>Google Authenticator, Authy, 1Password and any other TOTP app.</dd>
+            <dt>Email passcodes</dt>
+            <dd>An alternative for people who can’t use an app. You choose which roles can use it.</dd>
+            <dt>Recovery codes</dt>
+            <dd>Eight single-use codes for when a phone is lost. Users can replace them at any time.</dd
+            >
+            <dt>Admin reset</dt>
+            <dd>
+              For someone who has lost their phone and their codes, so that they can sign in and set
+              up MFA again.
+            </dd>
+          </dl>
+          <p>
+            Every screen follows Strapi’s light and dark themes, and is translated into more than 30
+            languages.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band security">
+      <div class="wide">
+        <h2>How it protects accounts</h2>
+        <ul>
+          <li>
+            Authenticator secrets are encrypted in the database. Recovery codes and email passcodes
+            are hashed.
+          </li>
+          <li>Each code works once, even if two requests use it at the same time.</li>
+          <li>
+            Five wrong codes in a row block that account’s code checks for 15 minutes, wherever the
+            attempts come from.
+          </li>
+          <li>Setting up MFA needs the current password, so a stolen session isn’t enough.</li>
+          <li>
+            Strapi won’t start if the plugin can’t protect the login routes, so an update can’t
+            silently turn MFA off.
+          </li>
+        </ul>
+        <p>
+          The <a href={url('docs/development/how-it-works/')}>developer docs</a> follow a sign-in through
+          the code, step by step.
+        </p>
+      </div>
+    </section>
+
+    <section class="band tinted start" id="get-started">
+      <div class="wide">
+        <div>
+          <h2>Get started</h2>
+          <p>You need Strapi 5.67.0 or later.</p>
+          <p>
+            Already using an older version of the plugin? Read
+            <a href={url('docs/upgrading/')}>Upgrading</a> first.
+          </p>
+        </div>
+        <ol>
+          <li>
+            <h3>Install the plugin</h3>
+            <Code code="npm install strapi-identity" lang="bash" themes={themes} />
+          </li>
+          <li>
+            <h3>Turn it on in <code>config/plugins.ts</code></h3>
+            <Code code={enableCode} lang="ts" themes={themes} />
+          </li>
+          <li>
+            <h3>Check that you have an encryption key</h3>
+            <p>
+              New Strapi projects usually do. If yours doesn’t,
+              <a href={url('docs/encryption-key/')}>add one</a> before anyone sets up MFA.
+            </p>
+          </li>
+          <li>
+            <h3>Rebuild the admin panel and restart Strapi</h3>
+            <Code code={'npm run build\nnpm run start'} lang="bash" themes={themes} />
+          </li>
+          <li>
+            <h3>Turn on MFA</h3>
+            <p>
+              Go to <b>Settings</b> &gt; <b>Global Settings</b> &gt; <b>Strapi Identity</b> and set
+              <b>Enabled</b> to true. Each user can then set up MFA from their profile.
+            </p>
+          </li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</Base>

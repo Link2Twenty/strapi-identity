@@ -11,6 +11,7 @@ export default defineConfig([
     '**/.yalc',
     '**/.strapi',
     '.yalc-store',
+    'website/.astro',
     'playground/.tmp',
     'playground/types/generated',
     'playwright-report',
@@ -30,5 +31,10 @@ export default defineConfig([
   {
     files: ['server/**/*.ts', 'playground/**/*.ts', 'scripts/**/*.mjs', 'tests/**/*.mjs', '*.mjs'],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // The screenshot script also runs code in the browser
+    files: ['website/**/*.mjs'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 ]);

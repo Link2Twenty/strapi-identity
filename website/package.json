@@ -1,0 +1,25 @@
+{
+  "name": "strapi-identity-website",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Website and documentation for strapi-identity",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/mdx": "^8.1.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/source-sans-3": "^6.0.1",
+    "@fontsource/poppins": "^6.0.0",
+    "astro": "^7.4.1"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "sharp": "^0.35.6",
+    "typescript": "^6.0.3"
+  }
+}
