@@ -20,7 +20,9 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
   },
   async getOptions(ctx) {
     try {
-      const options = await strapi.service('plugin::strapi-identity.config').getPublicOptions();
+      const options = await strapi
+        .service('plugin::strapi-identity.config')
+        .getPublicOptions(ctx.state.user);
 
       ctx.status = 200;
       ctx.body = { data: options, error: null };

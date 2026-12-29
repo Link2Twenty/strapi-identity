@@ -53,6 +53,12 @@ test('sets up an authenticator app from the profile page', async ({ page }) => {
   await toggle.click({ force: true });
 
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Password').fill('not-my-password');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('That password is wrong. Please try again.');
+  await dialog.getByLabel('Password').fill(password);
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+
   const secret = await dialog.getByText(/^[A-Z2-7]{32}$/).textContent();
   await dialog.locator('input[name="otp"]').fill(totpCode(secret));
   await dialog.getByRole('button', { name: 'Confirm' }).click();

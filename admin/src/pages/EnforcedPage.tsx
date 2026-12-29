@@ -3,11 +3,10 @@ import { useEffect, useState } from 'react';
 // Components
 import { Box, Button, Flex, Typography } from '@strapi/design-system';
 import { Layouts, Page, isFetchError, useAuth, useFetchClient } from '@strapi/strapi/admin';
-import ConfirmModal from '../components/ConfirmModal';
 import EmailOTPModal from '../components/EmailOTPModal/EmailOTPModal';
+import TotpSetupModal from '../components/TotpSetupModal';
 
 // Helpers
-import { getToken } from '../utils/tokenHelpers';
 import { getTranslation } from '../utils/getTranslation';
 
 // Hooks
@@ -20,6 +19,11 @@ import type { RouteObject } from 'react-router-dom';
 export interface InjectPublicRouter extends Omit<StrapiApp['router'], 'router'> {
   router: { routes: RouteObject[] };
 }
+
+type Options = {
+  email_enabled?: boolean;
+  has_password?: boolean;
+};
 
 const adminPath = process.env.ADMIN_PATH || '/admin';
 
@@ -42,16 +46,10 @@ const EnforcedPage = () => {
   const { formatMessage } = useIntl();
 
   const [loading, setLoading] = useState(true);
-  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [options, setOptions] = useState<Options>({});
   const [userEmail, setUserEmail] = useState('');
 
-  // TOTP setup state
   const [totpModalOpen, setTotpModalOpen] = useState(false);
-  const [uri, setUri] = useState<string | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [passcodes, setPasscodes] = useState<string[] | null>(null);
-
-  // Email OTP setup state
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const { get } = useFetchClient();
@@ -65,7 +63,7 @@ const EnforcedPage = () => {
       try {
         const [statusRes, optionsRes, meRes] = await Promise.all([
           get<{ data?: { status?: string } }>('/strapi-identity/status', { signal: ac.signal }),
-          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/options', {
+          get<{ data?: Options }>('/strapi-identity/options', {
             signal: ac.signal,
           }),
           get<{ data?: { email?: string } }>(`${adminPath}/users/me`, { signal: ac.signal }),
@@ -76,7 +74,7 @@ const EnforcedPage = () => {
           return;
         }
 
-        setEmailConfigured(!!optionsRes.data.data?.email_enabled);
+        setOptions(optionsRes.data.data ?? {});
         setUserEmail(meRes.data.data?.email || '');
         setLoading(false);
       } catch (error) {
@@ -94,88 +92,6 @@ const EnforcedPage = () => {
 
     return () => ac.abort();
   }, [get, logout]);
-
-  const handleEnableTOTP = async () => {
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enable: true }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(body.error || 'Failed to initiate TOTP setup');
-      }
-
-      setUri(body.data?.uri || null);
-      setSecret(body.data?.secret || null);
-      setTotpModalOpen(true);
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const handleConfirmTOTP = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const formData = new FormData(e.target as HTMLFormElement);
-    const code = formData.get('otp');
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ code }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(body.error || 'Failed to set up MFA');
-      }
-
-      if (body.data?.recoveryCodes) {
-        setPasscodes(body.data.recoveryCodes);
-      } else {
-        window.location.replace(adminPath);
-      }
-
-      setUri(null);
-      setSecret(null);
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown),
-  // otherwise delete any abandoned temporary TOTP secret on the server.
-  const handleCloseTOTP = () => {
-    if (passcodes) {
-      window.location.replace(adminPath);
-      return;
-    }
-
-    if (secret || uri) {
-      const token = getToken();
-      if (token) {
-        void fetch('/strapi-identity/enable', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-          body: JSON.stringify({ enable: false }),
-        }).catch(() => {});
-      }
-    }
-
-    setTotpModalOpen(false);
-    setUri(null);
-    setSecret(null);
-    setPasscodes(null);
-  };
 
   if (loading) return null;
 
@@ -227,14 +143,14 @@ const EnforcedPage = () => {
               </Flex>
 
               <Flex gap={3} wrap="wrap">
-                <Button size="L" onClick={handleEnableTOTP}>
+                <Button size="L" onClick={() => setTotpModalOpen(true)}>
                   {formatMessage({
                     id: getTranslation('enforced.setup_totp'),
                     defaultMessage: 'Set up Authenticator App',
                   })}
                 </Button>
 
-                {emailConfigured && (
+                {options.email_enabled && (
                   <Button size="L" variant="secondary" onClick={() => setEmailModalOpen(true)}>
                     {formatMessage({
                       id: getTranslation('enforced.setup_email'),
@@ -248,19 +164,21 @@ const EnforcedPage = () => {
         </Layouts.Content>
       </Page.Main>
 
-      <ConfirmModal
-        open={totpModalOpen}
-        onOpenChange={handleCloseTOTP}
-        qrCodeUri={uri}
-        secret={secret}
-        passcodes={passcodes}
-        onSubmit={handleConfirmTOTP}
-      />
+      {totpModalOpen && (
+        <TotpSetupModal
+          hasPassword={options.has_password !== false}
+          onClose={(completed) => {
+            if (completed) window.location.replace(adminPath);
+            else setTotpModalOpen(false);
+          }}
+        />
+      )}
 
       <EmailOTPModal
         mode="setup"
         open={emailModalOpen}
         email={userEmail}
+        hasPassword={options.has_password !== false}
         onOpenChange={(open) => {
           if (!open) setEmailModalOpen(false);
         }}

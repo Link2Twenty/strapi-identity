@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { TOTP } from 'otpauth';
 
 import { isCodeShaped } from '../utils/attempts';
+import { confirmPassword } from '../utils/confirm-password';
 import {
   consumeMfaChallenge,
   isMfaChallengeActive,
@@ -141,6 +142,23 @@ const finalizeEnrollmentSession = async (
   await configService.revokeOtherAdminSessions(userId);
 };
 
+// Asks for the signed-in user's password before MFA setup, so a stolen session isn't enough to lock
+// them out of their own account. Sets the response and returns false if setup can't go ahead.
+const passwordConfirmed = async (
+  ctx: { state: { user: Parameters<typeof confirmPassword>[0] }; status: number; body: unknown },
+  password: unknown
+): Promise<boolean> => {
+  const result = await confirmPassword(ctx.state.user, password);
+  if (result === 'valid') return true;
+
+  ctx.status = result === 'locked' ? 429 : 400;
+  ctx.body = {
+    data: null,
+    error: result === 'locked' ? 'Too many failed attempts. Try again later.' : 'Invalid password',
+  };
+  return false;
+};
+
 const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => ({
   async verifyInfo(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
@@ -255,12 +273,14 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
   async enable(ctx) {
     const user = ctx.state.user;
 
-    const body: { enable: boolean } = ctx.request.body;
+    const body: { enable: boolean; password?: unknown } = ctx.request.body;
     const secretService = strapi.service('plugin::strapi-identity.secret');
     const configService = strapi.service('plugin::strapi-identity.config');
 
     try {
       if (body.enable) {
+        if (!(await passwordConfirmed(ctx, body.password))) return;
+
         const mfaConfig: { issuer: string } = await configService.getConfig();
 
         const secret: Secret = await secretService.setupTemporarySecret(user.id);
@@ -371,6 +391,7 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
   },
   async enableEmail(ctx) {
     const user = ctx.state.user;
+    const body: { password?: unknown } = ctx.request.body || {};
     const secretService = strapi.service('plugin::strapi-identity.secret');
     const emailService = strapi.service('plugin::strapi-identity.email');
     const configService = strapi.service('plugin::strapi-identity.config');
@@ -392,6 +413,8 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         ctx.body = { data: null, error: 'MFA is already enabled. Disable it first.' };
         return;
       }
+
+      if (!(await passwordConfirmed(ctx, body.password))) return;
 
       const otp = await secretService.generateEmailOTP(user.id, 'setup', { enforceCooldown: true });
       await emailService.send(user.email, otp);

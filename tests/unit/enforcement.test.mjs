@@ -220,13 +220,19 @@ describe('Mandatory MFA enforcement', () => {
     assert.equal(nextCalled, false);
     assert.equal(configReq.ctx.status, 403);
 
-    // config.getOptions returns only the 3 safe booleans (never sender/template fields)
+    // config.getOptions returns only what the user needs to set up MFA (never sender/template fields)
     const configCtrl = plugin.controllers.config({ strapi });
     const ctrlCtx = createMockCtx({ method: 'GET', path: '/strapi-identity/options' });
+    ctrlCtx.ctx.state = { user: { id: 55, password: 'hashed:secret' } };
     await configCtrl.getOptions(ctrlCtx.ctx);
     assert.equal(ctrlCtx.ctx.status, 200);
     assert.deepEqual(ctrlCtx.ctx.body, {
-      data: { enabled: true, enforce: true, email_enabled: true },
+      data: {
+        enabled: true,
+        enforce: true,
+        email_enabled: true,
+        has_password: true,
+      },
       error: null,
     });
   });

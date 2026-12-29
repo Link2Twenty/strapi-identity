@@ -49,13 +49,14 @@ export const getConfig = async () => {
 
 // Returns only the non-sensitive MFA feature flags needed by any authenticated admin
 // during mandatory enrollment and profile management, without requiring settings.read.
-export const getPublicOptions = async () => {
+export const getPublicOptions = async (user: { password?: string | null }) => {
   const config = await getConfig();
 
   return {
     enabled: Boolean(config.enabled),
     enforce: Boolean(config.enforce),
     email_enabled: Boolean(config.email_enabled),
+    has_password: Boolean(user.password),
   };
 };
 

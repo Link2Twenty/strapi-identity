@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 // Compoenents
 import { Box, Field, Flex, Grid, Toggle, Typography } from '@strapi/design-system';
-import ConfirmModal from '../components/ConfirmModal';
+import TotpSetupModal from '../components/TotpSetupModal';
 import RemoveModal from '../components/RemoveModal';
 import EmailOTPModal from '../components/EmailOTPModal/EmailOTPModal';
 
@@ -18,67 +18,32 @@ const adminPath = process.env.ADMIN_PATH || '/admin';
 const ProfileToggle = () => {
   const { formatMessage } = useIntl();
 
-  const [enabled, setEnabled] = useState<'full' | 'temp' | null>(null);
+  const [enabled, setEnabled] = useState<'full' | null>(null);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
   const [mfaEnabled, setMfaEnabled] = useState<boolean>(false);
   const [emailConfigured, setEmailConfigured] = useState<boolean>(false);
   const [userEmail, setUserEmail] = useState<string>('');
+  const [hasPassword, setHasPassword] = useState<boolean>(true);
 
   const [disableDialogOpen, setDisableDialogOpen] = useState(false);
   const [emailSetupOpen, setEmailSetupOpen] = useState(false);
   const [emailDisableOpen, setEmailDisableOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState<boolean>(false);
-
-  const [uri, setUri] = useState<string | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [passcodes, setPasscodes] = useState<string[] | null>(null);
+  const [totpSetupOpen, setTotpSetupOpen] = useState(false);
 
   /**
    * Handle toggle of the TOTP MFA switch
    */
-  const handleToggle = async ({ target }: { target: HTMLInputElement }) => {
-    const token = getToken();
+  const handleToggle = ({ target }: { target: HTMLInputElement }) => {
+    if (target?.checked) setTotpSetupOpen(true);
+    else if (enabled === 'full') setDisableDialogOpen(true);
+  };
 
-    const enable = target?.checked || false;
+  const handleTotpSetupClose = (completed: boolean) => {
+    setTotpSetupOpen(false);
+    if (!completed) return;
 
-    if (!enable && enabled === 'full') {
-      setDisableDialogOpen(true);
-      return;
-    }
-
-    if (enable && enabled === 'full' && mfaType === 'email') {
-      // Can't enable TOTP while email OTP is active
-      return;
-    }
-
-    try {
-      const response = await fetch('/strapi-identity/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enable }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(`${response.status} - ${body.error || 'Failed to update MFA status'}`);
-      }
-
-      const data = body.data;
-
-      if (!data) {
-        throw new Error('No data returned from server');
-      }
-
-      if (enable) setModalOpen(true);
-      setUri(data?.uri || null);
-      setSecret(data?.secret || null);
-      setEnabled(enable ? 'temp' : null);
-      if (enable) setMfaType('totp');
-    } catch (error) {
-      console.error(error);
-      setEnabled(null);
-    }
+    setEnabled('full');
+    setMfaType('totp');
   };
 
   /**
@@ -100,71 +65,6 @@ const ProfileToggle = () => {
     if (enable) {
       setEmailSetupOpen(true);
     }
-  };
-
-  /**
-   * Handle confirmation of the MFA setup by validating the provided TOTP code
-   * @param e the form submission event containing the TOTP code entered by the user
-   */
-  const handleConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const form = e.target as HTMLFormElement;
-    const formData = new FormData(form);
-    const code = formData.get('otp');
-
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ code }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(`${response.status} - ${body.error || 'Failed to set up MFA'}`);
-      }
-
-      if (body.data?.recoveryCodes) {
-        setPasscodes(body.data.recoveryCodes);
-      } else {
-        setModalOpen(false);
-      }
-      setUri(null);
-      setSecret(null);
-      setEnabled('full');
-      setMfaType('totp');
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  /**
-   * Handle closing of the MFA setup modal, resetting all related state to initial values
-   * and deleting any abandoned temporary TOTP secret on the server.
-   */
-  const handleClose = () => {
-    if (!passcodes) {
-      setEnabled(null);
-      if (secret || uri) {
-        const token = getToken();
-        if (token) {
-          void fetch('/strapi-identity/enable', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-            body: JSON.stringify({ enable: false }),
-          }).catch(() => {});
-        }
-      }
-    }
-
-    setModalOpen(false);
-    setUri(null);
-    setSecret(null);
-    setPasscodes(null);
   };
 
   const handleDisable = async (e: React.FormEvent) => {
@@ -190,8 +90,6 @@ const ProfileToggle = () => {
       }
 
       setDisableDialogOpen(false);
-      setUri(null);
-      setSecret(null);
       setEnabled(null);
       setMfaType(null);
     } catch (error) {
@@ -244,6 +142,7 @@ const ProfileToggle = () => {
         setEmailConfigured(!!optionsBody.data?.email_enabled);
         setEnabled(statusBody.data?.status || null);
         setMfaType(statusBody.data?.type || null);
+        setHasPassword(optionsBody.data?.has_password !== false);
 
         if (meRes.ok) {
           const meBody = await meRes.json();
@@ -261,9 +160,9 @@ const ProfileToggle = () => {
 
   if (!mfaEnabled) return null;
 
-  const totpChecked = enabled !== null && mfaType === 'totp';
+  const totpChecked = totpSetupOpen || (enabled !== null && mfaType === 'totp');
   const emailChecked = enabled !== null && mfaType === 'email';
-  const totpDisabled = enabled !== null && mfaType === 'email';
+  const totpDisabled = emailChecked;
   const emailDisabled = enabled !== null && mfaType === 'totp';
 
   return (
@@ -293,7 +192,7 @@ const ProfileToggle = () => {
             </Typography>
           </Flex>
           <Grid.Root tag="div" gap={5}>
-            <Grid.Item col={6} s={12} alignItems="stretch">
+            <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
               <Field.Root
                 width="100%"
                 name="two-factor-authentication"
@@ -331,7 +230,7 @@ const ProfileToggle = () => {
             </Grid.Item>
 
             {emailConfigured && (
-              <Grid.Item col={6} s={12} alignItems="stretch">
+              <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
                 <Field.Root
                   width="100%"
                   name="email-otp"
@@ -373,14 +272,7 @@ const ProfileToggle = () => {
         </Flex>
       </Box>
 
-      <ConfirmModal
-        open={modalOpen}
-        onOpenChange={handleClose}
-        qrCodeUri={uri}
-        secret={secret}
-        passcodes={passcodes}
-        onSubmit={handleConfirm}
-      />
+      {totpSetupOpen && <TotpSetupModal hasPassword={hasPassword} onClose={handleTotpSetupClose} />}
 
       <RemoveModal
         open={disableDialogOpen}
@@ -392,6 +284,7 @@ const ProfileToggle = () => {
         mode="setup"
         open={emailSetupOpen}
         email={userEmail}
+        hasPassword={hasPassword}
         onOpenChange={(open) => {
           if (!open) setEmailSetupOpen(false);
         }}

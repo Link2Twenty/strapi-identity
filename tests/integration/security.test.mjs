@@ -33,7 +33,12 @@ describe('Strapi Identity in the playground', () => {
   after(() => app?.stop());
 
   beforeEach(() =>
-    app.configure({ enabled: true, enforce: true, email_enabled: true, issuer: 'TestStrapi' })
+    app.configure({
+      enabled: true,
+      enforce: true,
+      email_enabled: true,
+      issuer: 'TestStrapi',
+    })
   );
 
   it('encrypts TOTP secrets in the database', async () => {
@@ -44,7 +49,7 @@ describe('Strapi Identity in the playground', () => {
     const enable = await app.request('/strapi-identity/enable', {
       method: 'POST',
       token,
-      body: { enable: true },
+      body: { enable: true, password: PASSWORD },
     });
     assert.equal(enable.res.status, 200);
     const { secret } = enable.json.data;
@@ -211,7 +216,12 @@ describe('Strapi Identity in the playground', () => {
 
     const options = await app.request('/strapi-identity/options', { token });
     assert.equal(options.res.status, 200);
-    assert.deepEqual(options.json.data, { enabled: true, enforce: true, email_enabled: true });
+    assert.deepEqual(options.json.data, {
+      enabled: true,
+      enforce: true,
+      email_enabled: true,
+      has_password: true,
+    });
     const status = await app.request('/strapi-identity/status', { token });
     assert.equal(status.res.status, 200);
 
@@ -298,10 +308,14 @@ describe('Strapi Identity in the playground', () => {
     const { token } = await app.login(user);
     const post = (path, body) => app.request(path, { method: 'POST', token, body });
 
-    const firstEmail = await post('/strapi-identity/enable-email', { email: 'bypass-1@evil.test' });
+    const firstEmail = await post('/strapi-identity/enable-email', {
+      email: 'bypass-1@evil.test',
+      password: PASSWORD,
+    });
     assert.equal(firstEmail.res.status, 200);
     const secondEmail = await post('/strapi-identity/enable-email', {
       email: 'bypass-2@evil.test',
+      password: PASSWORD,
     });
     assert.equal(secondEmail.res.status, 429);
 
@@ -310,6 +324,7 @@ describe('Strapi Identity in the playground', () => {
     for (let i = 1; i <= 11; i++) {
       const { res } = await post('/strapi-identity/enable', {
         enable: true,
+        password: PASSWORD,
         email: `distinct-${i}@evil.test`,
       });
       statuses.push(res.status);
@@ -318,5 +333,25 @@ describe('Strapi Identity in the playground', () => {
       statuses.includes(429),
       'Expected plugin rate limiter to return 429 despite rotating body.email'
     );
+  });
+
+  it('asks for the current password before MFA can be set up', async () => {
+    const user = await app.createUser(AUTHOR);
+    const { token } = await app.login(user);
+    const post = (path, body) => app.request(path, { method: 'POST', token, body });
+
+    for (const password of [undefined, 'wrong']) {
+      const totp = await post('/strapi-identity/enable', { enable: true, password });
+      assert.equal(totp.res.status, 400);
+      assert.equal(totp.json.error, 'Invalid password');
+      const email = await post('/strapi-identity/enable-email', { password });
+      assert.equal(email.res.status, 400);
+    }
+    const pending = await app.strapi
+      .documents('plugin::strapi-identity.mfa-temp')
+      .count({ filters: { admin_user: { id: user.id } } });
+    assert.equal(pending, 0);
+
+    await app.enroll(token);
   });
 });
