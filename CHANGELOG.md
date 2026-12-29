@@ -2,6 +2,24 @@
 
 Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
 
+## Unreleased
+
+### Added
+
+- Enforcement rules for each role. MFA can be optional or required, with a grace period, and email passcodes can be allowed or not. The strictest rules apply to users with several roles.
+- Users can replace their recovery codes from their profile, which also shows how many they have left.
+- Setup now shows an error when a code is wrong.
+
+### Changed
+
+- Setting up MFA asks for the user's current password. If you call `POST /strapi-identity/enable` or `POST /strapi-identity/enable-email` yourself, add `password` to the request body.
+- **Enforce MFA** is now the default enforcement rule. If it was on, MFA is still required for everyone straight away.
+- `GET /strapi-identity/options` returns what applies to the signed-in user, so `enforce` and `email_enabled` now depend on their roles.
+
+### Fixed
+
+- Danish text is now shown. The file had the wrong language code, so it never loaded.
+
 ## 0.9.1 - 2026-12-28
 
 ### Fixed
