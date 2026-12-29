@@ -30,20 +30,20 @@ There are two limits, whatever your permissions are:
 
 ## If nobody can sign in
 
-If your only Super Admin has lost their phone and their recovery codes, nobody can reset them from the admin panel. You need access to the project's server or database instead.
-
-The plugin has no command for this, but you can run the same reset that the button does:
+If your only Super Admin has lost their phone and their recovery codes, nobody can reset them from the admin panel. Someone with access to the server can do it from Strapi's console instead:
 
 1. Back up the database.
-2. Find the user's ID. It's in the `id` column of the `admin_users` table.
-3. Stop Strapi, because the console uses the same port.
-4. Run `npm run strapi console` in your project, and wait for the prompt.
-5. Run this, with the user's ID instead of `1`:
+2. Stop Strapi, because the console uses the same port.
+3. Run `npm run strapi console` in your project, and wait for the prompt.
+4. Run this with the user's email address. It does the same as the **Reset** button:
 
    ```js
-   await strapi.service('plugin::strapi-identity.admin').reset('1');
+   await (async (email) => {
+     const user = await strapi.db.query('admin::user').findOne({ where: { email } });
+     await strapi.service('plugin::strapi-identity.admin').reset(String(user.id));
+   })('you@example.com');
    ```
 
-6. Type `.exit`, and start Strapi again.
+5. Type `.exit`, and start Strapi again.
 
-They can now sign in with only their password.
+They can now sign in with only their password, and set up MFA again. To avoid this, have at least two Super Admins.

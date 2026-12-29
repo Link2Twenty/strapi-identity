@@ -71,6 +71,8 @@ It also matches Strapi's design, works on mobile, and is translated into more th
 
 > [!NOTE]
 > The plugin protects **admin panel** accounts. It doesn't add MFA for the users of your website or app, such as those from the Users & Permissions plugin.
+>
+> SSO from other plugins isn't supported. With `strapi-plugin-oidc` installed, users who have set up MFA can't sign in.
 
 ## Configuration
 
@@ -174,6 +176,22 @@ You need both of the plugin's [permissions](#permissions), and Strapi's permissi
 2. Under **Two-Factor Authentication**, click **Reset**.
 
 This turns off MFA for the user and signs them out everywhere. They can then sign in with only their password, and set up MFA again.
+
+If your only Super Admin is locked out, someone with access to the server can reset them from Strapi's console:
+
+1. Back up the database.
+2. Stop Strapi, because the console uses the same port.
+3. Run `npm run strapi console` in your project, and wait for the prompt.
+4. Run this with the user's email address:
+
+   ```js
+   await (async (email) => {
+     const user = await strapi.db.query('admin::user').findOne({ where: { email } });
+     await strapi.service('plugin::strapi-identity.admin').reset(String(user.id));
+   })('you@example.com');
+   ```
+
+5. Type `.exit`, and start Strapi again.
 
 ## Upgrading from 0.8.x
 

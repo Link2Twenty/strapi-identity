@@ -71,4 +71,10 @@ Keep a second Super Admin account while you try things out. Nobody can reset the
 
 The plugin protects **admin panel** accounts. It doesn't add MFA for the users of your website or app, such as those from the Users & Permissions plugin.
 
-It works with password sign-ins, password resets and Strapi's own Enterprise SSO. Plugins that add another way to sign in, such as community SSO plugins, aren't supported.
+It works with password sign-ins, password resets and Strapi's own Enterprise SSO.
+
+<Note type="warning">
+
+SSO from other plugins isn't supported. With [strapi-plugin-oidc](https://www.npmjs.com/package/strapi-plugin-oidc) installed, people who have set up MFA can't sign in at all, even with their password. We saw this with versions 2.0.1 and 2.1.0.
+
+</Note>
