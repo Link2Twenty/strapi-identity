@@ -42,6 +42,26 @@ test('accepts a recovery code instead of an authenticator code', async ({ page }
   await expectDashboard(page);
 });
 
+test('replaces recovery codes from the profile page', async ({ page }) => {
+  const user = seededUser('mfa@example.com');
+  await login(page, user.email);
+  await page.getByRole('button', { name: 'Use recovery code' }).click();
+  await page.locator('input[name="code"]').fill(user.recoveryCodes[1]);
+  await page.getByRole('button', { name: 'Submit Code' }).click();
+  await expectDashboard(page);
+  await page.goto('/admin/me');
+
+  await page.getByRole('button', { name: 'Generate new codes' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Use recovery code' }).click();
+  await dialog.locator('input[name="otp"]').fill(user.recoveryCodes[2]);
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+
+  await expect(dialog.getByText('Please save the following recovery codes')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByText('8 of 8 left')).toBeVisible();
+});
+
 test('sets up an authenticator app from the profile page', async ({ page }) => {
   await login(page, 'author@example.com');
   await expectDashboard(page);

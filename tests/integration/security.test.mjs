@@ -354,4 +354,28 @@ describe('Strapi Identity in the playground', () => {
 
     await app.enroll(token);
   });
+
+  it('replaces all recovery codes', async () => {
+    const user = await app.createEnrolledUser(AUTHOR);
+    const regenerate = (code) =>
+      app.request('/strapi-identity/recovery-codes', {
+        method: 'POST',
+        token: user.token,
+        body: { code },
+      });
+
+    assert.equal((await regenerate('00000000')).res.status, 400);
+    assert.equal((await regenerate()).res.status, 400);
+
+    const { res, json } = await regenerate(user.recoveryCodes[0]);
+    assert.equal(res.status, 200);
+    const newCodes = json.data.recoveryCodes;
+    assert.equal(newCodes.length, 8);
+    const status = await app.request('/strapi-identity/status', { token: user.token });
+    assert.equal(status.json.data.recovery_codes_left, 8);
+
+    const { mfaCookie } = await app.login(user);
+    assert.equal((await app.verify(mfaCookie, user.recoveryCodes[1])).res.status, 400);
+    assert.equal((await app.verify(mfaCookie, newCodes[0])).res.status, 200);
+  });
 });

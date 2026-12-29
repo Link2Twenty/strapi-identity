@@ -152,6 +152,7 @@ describe('Mandatory MFA enforcement', () => {
       '/enable-email',
       '/setup-email',
       '/disable-email/request',
+      '/recovery-codes',
       '/config/enabled',
       '/options',
     ];

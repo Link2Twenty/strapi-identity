@@ -16,6 +16,7 @@ describe('Rate limits', () => {
       '/enable-email',
       '/setup-email',
       '/disable-email/request',
+      '/recovery-codes',
     ];
     for (const routePath of rateLimitedPaths) {
       const route = adminRouter.routes.find((r) => r.path === routePath);

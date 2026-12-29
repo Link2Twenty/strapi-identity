@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 
 // Compoenents
-import { Box, Field, Flex, Grid, Toggle, Typography } from '@strapi/design-system';
+import { Box, Button, Field, Flex, Grid, Toggle, Typography } from '@strapi/design-system';
+import RecoveryCodesModal from '../components/RecoveryCodesModal';
 import TotpSetupModal from '../components/TotpSetupModal';
 import RemoveModal from '../components/RemoveModal';
 import EmailOTPModal from '../components/EmailOTPModal/EmailOTPModal';
@@ -15,6 +16,10 @@ import { useIntl } from 'react-intl';
 
 const adminPath = process.env.ADMIN_PATH || '/admin';
 
+// Below this, the user should get new codes before they run out
+const LOW_RECOVERY_CODES = 3;
+const RECOVERY_CODE_COUNT = 8;
+
 const ProfileToggle = () => {
   const { formatMessage } = useIntl();
 
@@ -24,11 +29,13 @@ const ProfileToggle = () => {
   const [emailConfigured, setEmailConfigured] = useState<boolean>(false);
   const [userEmail, setUserEmail] = useState<string>('');
   const [hasPassword, setHasPassword] = useState<boolean>(true);
+  const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
 
   const [disableDialogOpen, setDisableDialogOpen] = useState(false);
   const [emailSetupOpen, setEmailSetupOpen] = useState(false);
   const [emailDisableOpen, setEmailDisableOpen] = useState(false);
   const [totpSetupOpen, setTotpSetupOpen] = useState(false);
+  const [recoveryCodesOpen, setRecoveryCodesOpen] = useState(false);
 
   /**
    * Handle toggle of the TOTP MFA switch
@@ -44,6 +51,7 @@ const ProfileToggle = () => {
 
     setEnabled('full');
     setMfaType('totp');
+    setRecoveryCodesLeft(RECOVERY_CODE_COUNT);
   };
 
   /**
@@ -142,6 +150,7 @@ const ProfileToggle = () => {
         setEmailConfigured(!!optionsBody.data?.email_enabled);
         setEnabled(statusBody.data?.status || null);
         setMfaType(statusBody.data?.type || null);
+        setRecoveryCodesLeft(statusBody.data?.recovery_codes_left ?? null);
         setHasPassword(optionsBody.data?.has_password !== false);
 
         if (meRes.ok) {
@@ -269,10 +278,49 @@ const ProfileToggle = () => {
               </Grid.Item>
             )}
           </Grid.Root>
+          {enabled === 'full' && recoveryCodesLeft !== null && (
+            <Flex justifyContent="space-between" alignItems="center" gap={4} wrap="wrap">
+              <Flex direction="column" alignItems="flex-start" gap={1}>
+                <Typography variant="pi" fontWeight="bold">
+                  {formatMessage({
+                    id: getTranslation('recovery.title'),
+                    defaultMessage: 'Recovery codes',
+                  })}
+                </Typography>
+                <Typography
+                  variant="pi"
+                  textColor={recoveryCodesLeft < LOW_RECOVERY_CODES ? 'danger600' : 'neutral600'}
+                >
+                  {formatMessage(
+                    {
+                      id: getTranslation('recovery.left'),
+                      defaultMessage: '{count} of {total} left',
+                    },
+                    { count: recoveryCodesLeft, total: RECOVERY_CODE_COUNT }
+                  )}
+                </Typography>
+              </Flex>
+              <Button type="button" variant="secondary" onClick={() => setRecoveryCodesOpen(true)}>
+                {formatMessage({
+                  id: getTranslation('recovery.generate'),
+                  defaultMessage: 'Generate new codes',
+                })}
+              </Button>
+            </Flex>
+          )}
         </Flex>
       </Box>
 
       {totpSetupOpen && <TotpSetupModal hasPassword={hasPassword} onClose={handleTotpSetupClose} />}
+
+      {recoveryCodesOpen && (
+        <RecoveryCodesModal
+          onClose={(newCodeCount) => {
+            setRecoveryCodesOpen(false);
+            if (newCodeCount) setRecoveryCodesLeft(newCodeCount);
+          }}
+        />
+      )}
 
       <RemoveModal
         open={disableDialogOpen}
@@ -291,6 +339,7 @@ const ProfileToggle = () => {
         onSuccess={() => {
           setEnabled('full');
           setMfaType('email');
+          setRecoveryCodesLeft(null);
           setEmailSetupOpen(false);
         }}
       />

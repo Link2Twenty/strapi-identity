@@ -352,7 +352,14 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       const info = await secretService.getMFAInfo(user.id);
 
       ctx.status = 200;
-      ctx.body = { data: { status: info?.status || null, type: info?.type || null }, error: null };
+      ctx.body = {
+        data: {
+          status: info?.status || null,
+          type: info?.type || null,
+          recovery_codes_left: info?.recoveryCodesLeft ?? null,
+        },
+        error: null,
+      };
     } catch {
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to check MFA status' };
@@ -387,6 +394,43 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
 
       ctx.status = 500;
       ctx.body = { data: null, error: 'Failed to disable MFA' };
+    }
+  },
+  async regenerateRecoveryCodes(ctx) {
+    const user = ctx.state.user;
+    const body: { code?: unknown } = ctx.request.body || {};
+    const secretService = strapi.service('plugin::strapi-identity.secret');
+
+    try {
+      const codes = await secretService.regenerateRecoveryCodes(user.id, body.code);
+
+      ctx.status = 200;
+      ctx.body = { data: { recoveryCodes: codes }, error: null };
+    } catch (error) {
+      const name = error instanceof Error ? error.name : '';
+
+      if (name === 'MFALockedError') {
+        ctx.status = 429;
+        ctx.body = { data: null, error: 'Too many failed attempts. Try again later.' };
+        return;
+      }
+
+      if (name === 'InvalidMFACodeError') {
+        ctx.status = 400;
+        ctx.body = { data: null, error: 'Invalid MFA code' };
+        return;
+      }
+
+      if (name === 'NoRecoveryCodesError') {
+        ctx.status = 400;
+        ctx.body = { data: null, error: (error as Error).message };
+        return;
+      }
+
+      strapi.log.error('Error generating new recovery codes', error);
+
+      ctx.status = 500;
+      ctx.body = { data: null, error: 'Failed to generate new recovery codes' };
     }
   },
   async enableEmail(ctx) {

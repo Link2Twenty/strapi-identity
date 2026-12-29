@@ -22,6 +22,7 @@ const EMAIL_OTP_COOLDOWN_MS = 60 * 1000;
 const EMAIL_OTP_SEND_WINDOW_MS = 15 * 60 * 1000;
 const EMAIL_OTP_MAX_SENDS_PER_WINDOW = 5;
 const RECOVERY_CAS_MAX_RETRIES = 3;
+const RECOVERY_CODE_COUNT = 8;
 
 // Thrown when attempting to finalize MFA enrollment while an active MFA method is already enabled.
 export class MFAAlreadyEnabledError extends Error {
@@ -283,6 +284,11 @@ export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
   return secret;
 };
 
+const createRecoveryCodes = async () => {
+  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () => generateRecoveryCode(8));
+  return { codes, hashes: await Promise.all(codes.map((code) => hashRecoveryCode(code))) };
+};
+
 /**
  * Finalizes MFA setup by moving the temporary secret to the main token document and generating recovery codes.
  * Rejects if an active MFA method already exists, records matchedStep in counter to prevent immediate
@@ -306,9 +312,8 @@ export const setupFullSecret = async (
   if (!plaintext) throw new Error('Temporary MFA secret is missing');
   const encryptedSecret = encryptSecret(plaintext);
 
-  // generate 8 recovery codes and hash them before entering the DB transaction
-  const codes = Array.from({ length: 8 }).map(() => generateRecoveryCode(8));
-  const recovery_codes = await Promise.all(codes.map((code) => hashRecoveryCode(code)));
+  // Hashing is slow, so do it before entering the DB transaction
+  const { codes, hashes: recovery_codes } = await createRecoveryCodes();
   const initialCounter =
     typeof matchedStep === 'number' && Number.isFinite(matchedStep) ? String(matchedStep) : '0';
 
@@ -554,7 +559,11 @@ export const enableEmailMFA = async (userId: string): Promise<void> => {
  */
 export const getMFAInfo = async (
   userId: string
-): Promise<{ status: 'full'; type: 'totp' | 'email' } | null> => {
+): Promise<{
+  status: 'full';
+  type: 'totp' | 'email';
+  recoveryCodesLeft: number | null;
+} | null> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
 
   const record = await tokenDocument.findFirst({
@@ -563,7 +572,11 @@ export const getMFAInfo = async (
 
   if (!record) return null;
 
-  return { status: 'full', type: record.type as 'totp' | 'email' };
+  const type = record.type as 'totp' | 'email';
+  const recoveryCodes = Array.isArray(record.recovery_codes) ? record.recovery_codes : [];
+
+  // Email users don't get recovery codes
+  return { status: 'full', type, recoveryCodesLeft: type === 'totp' ? recoveryCodes.length : null };
 };
 
 /**
@@ -652,6 +665,51 @@ export const disableSecret = async (userId: string, code: unknown): Promise<void
   });
 
   await revokeUserMfaChallenges(userId);
+};
+
+/**
+ * Error thrown when a user asks for new recovery codes without using an authenticator app
+ */
+export class NoRecoveryCodesError extends Error {
+  constructor() {
+    super('Recovery codes are only available with an authenticator app');
+    this.name = 'NoRecoveryCodesError';
+  }
+}
+
+/**
+ * Replaces all of a user's recovery codes, so the old ones stop working
+ * @param userId id of the user
+ * @param code a valid TOTP token or one of the current recovery codes
+ * @returns {Promise<string[]>} the new recovery codes
+ * @throws {MFALockedError} if the user is locked after too many failed attempts
+ * @throws {InvalidMFACodeError} if the code is wrong
+ */
+export const regenerateRecoveryCodes = async (userId: string, code: unknown): Promise<string[]> => {
+  const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
+  const filters = { admin_user: { id: userId }, enabled: true };
+
+  if ((await tokenDocument.findFirst({ filters }))?.type !== 'totp') {
+    throw new NoRecoveryCodesError();
+  }
+
+  const result = await verifyUserCode(userId, code);
+
+  if (result === 'locked') throw new MFALockedError();
+  if (result !== 'valid') throw new InvalidMFACodeError();
+
+  const { codes, hashes } = await createRecoveryCodes();
+
+  // Someone may use an old code at the same time, so only replace the set that was just read
+  for (let attempt = 0; attempt < RECOVERY_CAS_MAX_RETRIES; attempt++) {
+    const record = await tokenDocument.findFirst({ filters });
+    if (record?.type !== 'totp') break;
+
+    const version = Number(record.recovery_version ?? 0);
+    if (await casRecoveryCodes(record.id, version, hashes)) return codes;
+  }
+
+  throw new Error('Recovery codes changed while they were being replaced');
 };
 
 /**
