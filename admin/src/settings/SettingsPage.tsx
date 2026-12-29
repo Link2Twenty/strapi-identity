@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 // Components
+import EnforcementRules from './EnforcementRules';
 import WarningAlert from '../components/WarningAlert';
 import { Layouts, Page, useNotification } from '@strapi/strapi/admin';
 import {
@@ -16,16 +17,18 @@ import {
 import { Check } from '@strapi/icons';
 
 // Helpers
-import { isEqual } from 'lodash';
+import { isEqual, pick } from 'lodash';
 import { getTranslation } from '../utils/getTranslation';
 import { getToken } from '../utils/tokenHelpers';
 
 // Hooks
 import { useIntl } from 'react-intl';
+
 // Types
+import type { Role, Rule, Rules } from './EnforcementRules';
+
 type config = {
   enabled: boolean;
-  enforce: boolean;
   issuer: string;
   email_enabled: boolean;
   from_email: string;
@@ -37,10 +40,16 @@ type config = {
   [key: string]: boolean | string; // Add index signature
 };
 
+type SavedConfig = config & {
+  enforce: boolean;
+  enforce_grace_days: number;
+  enforce_allow_email: boolean;
+  role_rules: (Rule & { role: string })[];
+};
+
 // Constants
 const defaultConfig = {
   enabled: false,
-  enforce: false,
   issuer: 'Strapi',
   email_enabled: false,
   from_email: '',
@@ -109,7 +118,7 @@ const defaultConfig = {
 const getConfigFromForm = (formData: FormData) => {
   return Array.from(formData.entries()).reduce<config>(
     (acc, [key, value]) => {
-      if (key === 'enabled' || key === 'enforce' || key === 'email_enabled') {
+      if (key === 'enabled' || key === 'email_enabled') {
         acc[key] = value === 'on';
       } else {
         acc[key] = String(value);
@@ -121,6 +130,26 @@ const getConfigFromForm = (formData: FormData) => {
   );
 };
 
+// The API stores the default rule and the role rules separately
+const toRules = (config: SavedConfig): Rules => ({
+  default: {
+    enforce: config.enforce,
+    grace_days: config.enforce_grace_days,
+    allow_email: config.enforce_allow_email,
+  },
+  roles: Object.fromEntries(config.role_rules.map(({ role, ...rule }) => [role, rule])),
+});
+
+const fromRules = (rules: Rules, roles: Role[]) => ({
+  enforce: rules.default.enforce,
+  enforce_grace_days: rules.default.grace_days,
+  enforce_allow_email: rules.default.allow_email,
+  // Leaves out rules of roles that have been deleted since, which the API would reject
+  role_rules: roles
+    .filter(({ code }) => rules.roles[code])
+    .map(({ code }) => ({ role: code, ...rules.roles[code] })),
+});
+
 export default function SettingsPage() {
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -130,15 +159,16 @@ export default function SettingsPage() {
   const [showWarning, setShowWarning] = useState(false);
   const [showEmailWarning, setShowEmailWarning] = useState(false);
 
-  const [canSave, setCanSave] = useState(false);
+  const [formChanged, setFormChanged] = useState(false);
   const [isSaving, setSaving] = useState(false);
 
   const [isLoading, setLoading] = useState(true);
-  const [initialConfig, setInitialConfig] = useState<config | null>(null);
+  const [initialConfig, setInitialConfig] = useState<SavedConfig | null>(null);
 
   const [enabled, setEnabled] = useState(false);
   const [emailEnabled, setEmailEnabled] = useState(false);
-  const [enforce, setEnforce] = useState(false);
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [roles, setRoles] = useState<Role[]>([]);
 
   /**
    * Handle form submission to save the settings
@@ -178,7 +208,7 @@ export default function SettingsPage() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ ...values, ...(rules && fromRules(rules, roles)) }),
       });
 
       const json = await response.json();
@@ -189,7 +219,8 @@ export default function SettingsPage() {
       if (error) throw new Error(error);
 
       setInitialConfig(data);
-      setCanSave(false);
+      setRules(toRules(data));
+      setFormChanged(false);
 
       toggleNotification({
         type: 'success',
@@ -215,7 +246,7 @@ export default function SettingsPage() {
     const formData = new FormData(event.currentTarget);
     const values = getConfigFromForm(formData);
 
-    setCanSave(!isEqual(values, initialConfig || {}));
+    setFormChanged(!isEqual(values, pick(initialConfig, Object.keys(values))));
   };
 
   // Get the initial settings from the server when the component mounts
@@ -225,22 +256,27 @@ export default function SettingsPage() {
 
     (async () => {
       try {
-        const response = await fetch('/strapi-identity/config', {
-          headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-          signal: ac.signal,
-        });
+        const [data, availableRoles] = await Promise.all(
+          ['/strapi-identity/config', '/strapi-identity/config/roles'].map(async (path) => {
+            const response = await fetch(path, {
+              headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
+              signal: ac.signal,
+            });
 
-        const json = await response.json();
+            const json = await response.json();
 
-        if (!response.ok) throw new Error('Failed to fetch config');
+            if (!response.ok || json.error)
+              throw new Error(json.error || `Failed to fetch ${path}`);
 
-        const { data, error } = json;
-        if (error) throw new Error(error);
+            return json.data;
+          })
+        );
 
         setInitialConfig(data);
         setEnabled(data.enabled);
         setEmailEnabled(data.email_enabled);
-        setEnforce(data.enforce);
+        setRules(toRules(data));
+        setRoles(availableRoles);
       } catch (error) {
         console.error('Error fetching config:', error);
 
@@ -257,6 +293,9 @@ export default function SettingsPage() {
     // Only on mount: fetching again would replace unsaved changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const canSave =
+    formChanged || Boolean(rules && initialConfig && !isEqual(rules, toRules(initialConfig)));
 
   if (isLoading) {
     return <Page.Loading />;
@@ -343,37 +382,6 @@ export default function SettingsPage() {
                     <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
                       <Field.Root
                         hint={formatMessage({
-                          id: getTranslation('settings.enforce_hint'),
-                          defaultMessage:
-                            'Enforce Multi-Factor Authentication for all users. If enabled, users will be required to set up MFA on their next login.',
-                        })}
-                      >
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.enforce'),
-                            defaultMessage: 'Enforce MFA',
-                          })}
-                        </Field.Label>
-                        <Toggle
-                          name="enforce"
-                          checked={enforce}
-                          onChange={({ target }) => setEnforce(target.checked)}
-                          offLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.off-label',
-                            defaultMessage: 'False',
-                          })}
-                          onLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.on-label',
-                            defaultMessage: 'True',
-                          })}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root
-                        hint={formatMessage({
                           id: getTranslation('settings.issuer_hint'),
                           defaultMessage: 'Displayed in the MFA app',
                         })}
@@ -398,6 +406,14 @@ export default function SettingsPage() {
                     </Grid.Item>
                   </Grid.Root>
                 </Flex>
+                {rules && (
+                  <EnforcementRules
+                    rules={rules}
+                    roles={roles}
+                    emailEnabled={emailEnabled}
+                    onChange={setRules}
+                  />
+                )}
                 <Flex
                   direction="column"
                   alignItems="stretch"

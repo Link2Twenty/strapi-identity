@@ -98,14 +98,15 @@ const mfaRedirect: () => Middleware<object, ReturnType<Store['getState']>> = () 
         return;
       }
 
-      // If there is a token, check if MFA is enabled and enforce is on via the user-accessible options endpoint.
+      // If there is a token, check whether the user's role still needs them to set up MFA. During a
+      // grace period, the page they are sent to lets them carry on without doing so.
       const optionsRes = await fetch('/strapi-identity/options', {
         headers: { authorization: `Bearer ${action.payload.token}` },
       });
 
       if (optionsRes.ok) {
         const options = await optionsRes.json();
-        if (options.data?.enabled && options.data?.enforce) {
+        if (options.data?.setup_required) {
           await next(action);
           window.location.replace(`${adminPath}/strapi-identity/enforced`);
           return;

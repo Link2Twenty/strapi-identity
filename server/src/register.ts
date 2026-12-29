@@ -15,6 +15,7 @@ import { recordInterceptedAuthRoute, resetInterceptedAuthRoutes } from './utils/
 
 import type { Plugin } from '@strapi/types';
 import type { Core } from '@strapi/strapi';
+import type { SetupRequirement } from './services/config';
 
 type RouteGroup = { routes?: Core.Route[] };
 type RouteGroupOrFactory = RouteGroup | ((...args: unknown[]) => RouteGroup);
@@ -545,8 +546,10 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
     }
 
     let userEnabled: boolean;
+    let setup: SetupRequirement;
     try {
       userEnabled = await configService.isUserEnrolled(userId);
+      setup = await configService.getSetupRequirement(userId, config, userEnabled);
     } catch (error) {
       strapi.log.error('[strapi-identity] Failed to check MFA enrollment status', error);
       ctx.status = 503;
@@ -596,17 +599,15 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
       }
 
       // Verified enrolled user trying to visit the enrollment page → send them to the admin root
-      if (normalizedPath === `${adminPanelPath}/strapi-identity/enforced`) {
+      if (!setup.required && normalizedPath === `${adminPanelPath}/strapi-identity/enforced`) {
         ctx.redirect(rawAdminPath);
         return;
       }
-
-      await next();
-      return;
     }
 
-    // User is not enrolled in MFA: only block if mandatory enforcement is enabled.
-    if (!config.enforce) {
+    // Only block users who have to set up MFA and have no grace period left. That includes enrolled
+    // users whose role doesn't allow the method they use.
+    if (!setup.required || setup.graceUntil) {
       await next();
       return;
     }
@@ -619,7 +620,7 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
       return;
     }
 
-    // User is logged in, enforce is on, and MFA is not set up.
+    // User is logged in, and has to set up MFA before doing anything else.
     // Allow only the exact [method, path] pairs required to load the enforced page and set up MFA
     // (notably blocking PUT /admin/users/me so email/password cannot be mutated before enrollment).
     const allowedEndpoints: ReadonlyArray<readonly [string, string]> = [

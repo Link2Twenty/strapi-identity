@@ -3,11 +3,10 @@ import { useEffect, useState } from 'react';
 // Components
 import { Box, Button, Flex, Typography } from '@strapi/design-system';
 import { Layouts, Page, isFetchError, useAuth, useFetchClient } from '@strapi/strapi/admin';
-import ConfirmModal from '../components/ConfirmModal';
 import EmailOTPModal from '../components/EmailOTPModal/EmailOTPModal';
+import TotpSetupModal from '../components/TotpSetupModal';
 
 // Helpers
-import { getToken } from '../utils/tokenHelpers';
 import { getTranslation } from '../utils/getTranslation';
 
 // Hooks
@@ -20,6 +19,13 @@ import type { RouteObject } from 'react-router-dom';
 export interface InjectPublicRouter extends Omit<StrapiApp['router'], 'router'> {
   router: { routes: RouteObject[] };
 }
+
+type Options = {
+  email_enabled?: boolean;
+  setup_required?: boolean;
+  grace_until?: string | null;
+  has_password?: boolean;
+};
 
 const adminPath = process.env.ADMIN_PATH || '/admin';
 
@@ -39,44 +45,40 @@ export const InjectEnforced = async (app: StrapiApp) => {
 };
 
 const EnforcedPage = () => {
-  const { formatMessage } = useIntl();
+  const { formatDate, formatMessage } = useIntl();
 
   const [loading, setLoading] = useState(true);
-  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [options, setOptions] = useState<Options>({});
+  const [hasEmailMfa, setHasEmailMfa] = useState(false);
   const [userEmail, setUserEmail] = useState('');
 
-  // TOTP setup state
   const [totpModalOpen, setTotpModalOpen] = useState(false);
-  const [uri, setUri] = useState<string | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [passcodes, setPasscodes] = useState<string[] | null>(null);
-
-  // Email OTP setup state
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const { get } = useFetchClient();
   const logout = useAuth('EnforcedPage', (auth) => auth.logout);
 
-  // On mount: redirect to /admin if MFA is already fully set up
+  // On mount: redirect to /admin if there is nothing for the user to set up
   useEffect(() => {
     const ac = new AbortController();
 
     (async () => {
       try {
         const [statusRes, optionsRes, meRes] = await Promise.all([
-          get<{ data?: { status?: string } }>('/strapi-identity/status', { signal: ac.signal }),
-          get<{ data?: { email_enabled?: boolean } }>('/strapi-identity/options', {
+          get<{ data?: { type?: string } }>('/strapi-identity/status', { signal: ac.signal }),
+          get<{ data?: Options }>('/strapi-identity/options', {
             signal: ac.signal,
           }),
           get<{ data?: { email?: string } }>(`${adminPath}/users/me`, { signal: ac.signal }),
         ]);
 
-        if (statusRes.data.data?.status === 'full') {
+        if (!optionsRes.data.data?.setup_required) {
           window.location.replace(adminPath);
           return;
         }
 
-        setEmailConfigured(!!optionsRes.data.data?.email_enabled);
+        setOptions(optionsRes.data.data);
+        setHasEmailMfa(statusRes.data.data?.type === 'email');
         setUserEmail(meRes.data.data?.email || '');
         setLoading(false);
       } catch (error) {
@@ -95,88 +97,6 @@ const EnforcedPage = () => {
     return () => ac.abort();
   }, [get, logout]);
 
-  const handleEnableTOTP = async () => {
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enable: true }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(body.error || 'Failed to initiate TOTP setup');
-      }
-
-      setUri(body.data?.uri || null);
-      setSecret(body.data?.secret || null);
-      setTotpModalOpen(true);
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  const handleConfirmTOTP = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const formData = new FormData(e.target as HTMLFormElement);
-    const code = formData.get('otp');
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ code }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(body.error || 'Failed to set up MFA');
-      }
-
-      if (body.data?.recoveryCodes) {
-        setPasscodes(body.data.recoveryCodes);
-      } else {
-        window.location.replace(adminPath);
-      }
-
-      setUri(null);
-      setSecret(null);
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  // Called when the TOTP modal closes — navigate to /admin if setup completed (passcodes were shown),
-  // otherwise delete any abandoned temporary TOTP secret on the server.
-  const handleCloseTOTP = () => {
-    if (passcodes) {
-      window.location.replace(adminPath);
-      return;
-    }
-
-    if (secret || uri) {
-      const token = getToken();
-      if (token) {
-        void fetch('/strapi-identity/enable', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-          body: JSON.stringify({ enable: false }),
-        }).catch(() => {});
-      }
-    }
-
-    setTotpModalOpen(false);
-    setUri(null);
-    setSecret(null);
-    setPasscodes(null);
-  };
-
   if (loading) return null;
 
   return (
@@ -193,11 +113,21 @@ const EnforcedPage = () => {
             id: getTranslation('enforced.title'),
             defaultMessage: 'Multi-Factor Authentication Required',
           })}
-          subtitle={formatMessage({
-            id: getTranslation('enforced.subtitle'),
-            defaultMessage:
-              'Your administrator requires MFA to be configured before you can access the CMS.',
-          })}
+          subtitle={
+            options.grace_until
+              ? formatMessage(
+                  {
+                    id: getTranslation('enforced.deadline'),
+                    defaultMessage: 'You need to do this by {date}.',
+                  },
+                  { date: formatDate(options.grace_until, { dateStyle: 'long' }) }
+                )
+              : formatMessage({
+                  id: getTranslation('enforced.subtitle'),
+                  defaultMessage:
+                    'Your administrator requires MFA to be configured before you can access the CMS.',
+                })
+          }
         />
         <Layouts.Content>
           <Box
@@ -218,27 +148,51 @@ const EnforcedPage = () => {
                   })}
                 </Typography>
                 <Typography>
-                  {formatMessage({
-                    id: getTranslation('enforced.description'),
-                    defaultMessage:
-                      'To continue using the CMS, you must enable at least one Multi-Factor Authentication method. Choose an option below to get started.',
-                  })}
+                  {hasEmailMfa
+                    ? formatMessage({
+                        id: getTranslation('enforced.replace_email'),
+                        defaultMessage:
+                          "Your role doesn't allow Email OTP. Set up an authenticator app to replace it.",
+                      })
+                    : options.grace_until
+                      ? formatMessage({
+                          id: getTranslation('profile.subtitle'),
+                          defaultMessage: 'Add an additional layer of security to your account.',
+                        })
+                      : formatMessage({
+                          id: getTranslation('enforced.description'),
+                          defaultMessage:
+                            'To continue using the CMS, you must enable at least one Multi-Factor Authentication method. Choose an option below to get started.',
+                        })}
                 </Typography>
               </Flex>
 
               <Flex gap={3} wrap="wrap">
-                <Button size="L" onClick={handleEnableTOTP}>
+                <Button size="L" onClick={() => setTotpModalOpen(true)}>
                   {formatMessage({
                     id: getTranslation('enforced.setup_totp'),
                     defaultMessage: 'Set up Authenticator App',
                   })}
                 </Button>
 
-                {emailConfigured && (
+                {options.email_enabled && !hasEmailMfa && (
                   <Button size="L" variant="secondary" onClick={() => setEmailModalOpen(true)}>
                     {formatMessage({
                       id: getTranslation('enforced.setup_email'),
                       defaultMessage: 'Set up Email OTP',
+                    })}
+                  </Button>
+                )}
+
+                {options.grace_until && (
+                  <Button
+                    size="L"
+                    variant="tertiary"
+                    onClick={() => window.location.replace(adminPath)}
+                  >
+                    {formatMessage({
+                      id: getTranslation('enforced.skip'),
+                      defaultMessage: 'Set up later',
                     })}
                   </Button>
                 )}
@@ -248,19 +202,21 @@ const EnforcedPage = () => {
         </Layouts.Content>
       </Page.Main>
 
-      <ConfirmModal
-        open={totpModalOpen}
-        onOpenChange={handleCloseTOTP}
-        qrCodeUri={uri}
-        secret={secret}
-        passcodes={passcodes}
-        onSubmit={handleConfirmTOTP}
-      />
+      {totpModalOpen && (
+        <TotpSetupModal
+          hasPassword={options.has_password !== false}
+          onClose={(completed) => {
+            if (completed) window.location.replace(adminPath);
+            else setTotpModalOpen(false);
+          }}
+        />
+      )}
 
       <EmailOTPModal
         mode="setup"
         open={emailModalOpen}
         email={userEmail}
+        hasPassword={options.has_password !== false}
         onOpenChange={(open) => {
           if (!open) setEmailModalOpen(false);
         }}

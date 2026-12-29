@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 
 // Compoenents
-import { Box, Field, Flex, Grid, Toggle, Typography } from '@strapi/design-system';
-import ConfirmModal from '../components/ConfirmModal';
+import { Box, Button, Field, Flex, Grid, Toggle, Typography } from '@strapi/design-system';
+import RecoveryCodesModal from '../components/RecoveryCodesModal';
+import TotpSetupModal from '../components/TotpSetupModal';
 import RemoveModal from '../components/RemoveModal';
 import EmailOTPModal from '../components/EmailOTPModal/EmailOTPModal';
 
@@ -15,70 +16,47 @@ import { useIntl } from 'react-intl';
 
 const adminPath = process.env.ADMIN_PATH || '/admin';
 
-const ProfileToggle = () => {
-  const { formatMessage } = useIntl();
+// Below this, the user should get new codes before they run out
+const LOW_RECOVERY_CODES = 3;
+const RECOVERY_CODE_COUNT = 8;
 
-  const [enabled, setEnabled] = useState<'full' | 'temp' | null>(null);
+const ProfileToggle = () => {
+  const { formatDate, formatMessage } = useIntl();
+
+  const [enabled, setEnabled] = useState<'full' | null>(null);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
   const [mfaEnabled, setMfaEnabled] = useState<boolean>(false);
   const [emailConfigured, setEmailConfigured] = useState<boolean>(false);
   const [userEmail, setUserEmail] = useState<string>('');
+  const [hasPassword, setHasPassword] = useState<boolean>(true);
+  const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
+
+  // Set if the user's role needs them to set up MFA, or to replace email passcodes
+  const [setupRequired, setSetupRequired] = useState<boolean>(false);
+  const [graceUntil, setGraceUntil] = useState<string | null>(null);
 
   const [disableDialogOpen, setDisableDialogOpen] = useState(false);
   const [emailSetupOpen, setEmailSetupOpen] = useState(false);
   const [emailDisableOpen, setEmailDisableOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState<boolean>(false);
-
-  const [uri, setUri] = useState<string | null>(null);
-  const [secret, setSecret] = useState<string | null>(null);
-  const [passcodes, setPasscodes] = useState<string[] | null>(null);
+  const [totpSetupOpen, setTotpSetupOpen] = useState(false);
+  const [recoveryCodesOpen, setRecoveryCodesOpen] = useState(false);
 
   /**
    * Handle toggle of the TOTP MFA switch
    */
-  const handleToggle = async ({ target }: { target: HTMLInputElement }) => {
-    const token = getToken();
+  const handleToggle = ({ target }: { target: HTMLInputElement }) => {
+    if (target?.checked) setTotpSetupOpen(true);
+    else if (enabled === 'full') setDisableDialogOpen(true);
+  };
 
-    const enable = target?.checked || false;
+  const handleTotpSetupClose = (completed: boolean) => {
+    setTotpSetupOpen(false);
+    if (!completed) return;
 
-    if (!enable && enabled === 'full') {
-      setDisableDialogOpen(true);
-      return;
-    }
-
-    if (enable && enabled === 'full' && mfaType === 'email') {
-      // Can't enable TOTP while email OTP is active
-      return;
-    }
-
-    try {
-      const response = await fetch('/strapi-identity/enable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ enable }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(`${response.status} - ${body.error || 'Failed to update MFA status'}`);
-      }
-
-      const data = body.data;
-
-      if (!data) {
-        throw new Error('No data returned from server');
-      }
-
-      if (enable) setModalOpen(true);
-      setUri(data?.uri || null);
-      setSecret(data?.secret || null);
-      setEnabled(enable ? 'temp' : null);
-      if (enable) setMfaType('totp');
-    } catch (error) {
-      console.error(error);
-      setEnabled(null);
-    }
+    setEnabled('full');
+    setMfaType('totp');
+    setRecoveryCodesLeft(RECOVERY_CODE_COUNT);
+    setSetupRequired(false);
   };
 
   /**
@@ -100,71 +78,6 @@ const ProfileToggle = () => {
     if (enable) {
       setEmailSetupOpen(true);
     }
-  };
-
-  /**
-   * Handle confirmation of the MFA setup by validating the provided TOTP code
-   * @param e the form submission event containing the TOTP code entered by the user
-   */
-  const handleConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    const form = e.target as HTMLFormElement;
-    const formData = new FormData(form);
-    const code = formData.get('otp');
-
-    const token = getToken();
-
-    try {
-      const response = await fetch('/strapi-identity/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-        body: JSON.stringify({ code }),
-      });
-
-      const body = await response.json();
-
-      if (!response.ok) {
-        throw new Error(`${response.status} - ${body.error || 'Failed to set up MFA'}`);
-      }
-
-      if (body.data?.recoveryCodes) {
-        setPasscodes(body.data.recoveryCodes);
-      } else {
-        setModalOpen(false);
-      }
-      setUri(null);
-      setSecret(null);
-      setEnabled('full');
-      setMfaType('totp');
-    } catch (error) {
-      console.error(error);
-    }
-  };
-
-  /**
-   * Handle closing of the MFA setup modal, resetting all related state to initial values
-   * and deleting any abandoned temporary TOTP secret on the server.
-   */
-  const handleClose = () => {
-    if (!passcodes) {
-      setEnabled(null);
-      if (secret || uri) {
-        const token = getToken();
-        if (token) {
-          void fetch('/strapi-identity/enable', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', authorization: `Bearer ${token}` },
-            body: JSON.stringify({ enable: false }),
-          }).catch(() => {});
-        }
-      }
-    }
-
-    setModalOpen(false);
-    setUri(null);
-    setSecret(null);
-    setPasscodes(null);
   };
 
   const handleDisable = async (e: React.FormEvent) => {
@@ -190,8 +103,6 @@ const ProfileToggle = () => {
       }
 
       setDisableDialogOpen(false);
-      setUri(null);
-      setSecret(null);
       setEnabled(null);
       setMfaType(null);
     } catch (error) {
@@ -244,6 +155,10 @@ const ProfileToggle = () => {
         setEmailConfigured(!!optionsBody.data?.email_enabled);
         setEnabled(statusBody.data?.status || null);
         setMfaType(statusBody.data?.type || null);
+        setRecoveryCodesLeft(statusBody.data?.recovery_codes_left ?? null);
+        setHasPassword(optionsBody.data?.has_password !== false);
+        setSetupRequired(!!optionsBody.data?.setup_required);
+        setGraceUntil(optionsBody.data?.grace_until || null);
 
         if (meRes.ok) {
           const meBody = await meRes.json();
@@ -261,9 +176,10 @@ const ProfileToggle = () => {
 
   if (!mfaEnabled) return null;
 
-  const totpChecked = enabled !== null && mfaType === 'totp';
+  const totpChecked = totpSetupOpen || (enabled !== null && mfaType === 'totp');
   const emailChecked = enabled !== null && mfaType === 'email';
-  const totpDisabled = enabled !== null && mfaType === 'email';
+  // An authenticator app can take over from email passcodes if the user's role doesn't allow those
+  const totpDisabled = emailChecked && !setupRequired;
   const emailDisabled = enabled !== null && mfaType === 'totp';
 
   return (
@@ -291,9 +207,20 @@ const ProfileToggle = () => {
                 defaultMessage: 'Add an additional layer of security to your account.',
               })}
             </Typography>
+            {setupRequired && graceUntil && (
+              <Typography textColor="warning700" fontWeight="semiBold">
+                {formatMessage(
+                  {
+                    id: getTranslation('enforced.deadline'),
+                    defaultMessage: 'You need to do this by {date}.',
+                  },
+                  { date: formatDate(graceUntil, { dateStyle: 'long' }) }
+                )}
+              </Typography>
+            )}
           </Flex>
           <Grid.Root tag="div" gap={5}>
-            <Grid.Item col={6} s={12} alignItems="stretch">
+            <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
               <Field.Root
                 width="100%"
                 name="two-factor-authentication"
@@ -330,8 +257,8 @@ const ProfileToggle = () => {
               </Field.Root>
             </Grid.Item>
 
-            {emailConfigured && (
-              <Grid.Item col={6} s={12} alignItems="stretch">
+            {(emailConfigured || emailChecked) && (
+              <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
                 <Field.Root
                   width="100%"
                   name="email-otp"
@@ -370,17 +297,49 @@ const ProfileToggle = () => {
               </Grid.Item>
             )}
           </Grid.Root>
+          {enabled === 'full' && recoveryCodesLeft !== null && (
+            <Flex justifyContent="space-between" alignItems="center" gap={4} wrap="wrap">
+              <Flex direction="column" alignItems="flex-start" gap={1}>
+                <Typography variant="pi" fontWeight="bold">
+                  {formatMessage({
+                    id: getTranslation('recovery.title'),
+                    defaultMessage: 'Recovery codes',
+                  })}
+                </Typography>
+                <Typography
+                  variant="pi"
+                  textColor={recoveryCodesLeft < LOW_RECOVERY_CODES ? 'danger600' : 'neutral600'}
+                >
+                  {formatMessage(
+                    {
+                      id: getTranslation('recovery.left'),
+                      defaultMessage: '{count} of {total} left',
+                    },
+                    { count: recoveryCodesLeft, total: RECOVERY_CODE_COUNT }
+                  )}
+                </Typography>
+              </Flex>
+              <Button type="button" variant="secondary" onClick={() => setRecoveryCodesOpen(true)}>
+                {formatMessage({
+                  id: getTranslation('recovery.generate'),
+                  defaultMessage: 'Generate new codes',
+                })}
+              </Button>
+            </Flex>
+          )}
         </Flex>
       </Box>
 
-      <ConfirmModal
-        open={modalOpen}
-        onOpenChange={handleClose}
-        qrCodeUri={uri}
-        secret={secret}
-        passcodes={passcodes}
-        onSubmit={handleConfirm}
-      />
+      {totpSetupOpen && <TotpSetupModal hasPassword={hasPassword} onClose={handleTotpSetupClose} />}
+
+      {recoveryCodesOpen && (
+        <RecoveryCodesModal
+          onClose={(newCodeCount) => {
+            setRecoveryCodesOpen(false);
+            if (newCodeCount) setRecoveryCodesLeft(newCodeCount);
+          }}
+        />
+      )}
 
       <RemoveModal
         open={disableDialogOpen}
@@ -392,12 +351,15 @@ const ProfileToggle = () => {
         mode="setup"
         open={emailSetupOpen}
         email={userEmail}
+        hasPassword={hasPassword}
         onOpenChange={(open) => {
           if (!open) setEmailSetupOpen(false);
         }}
         onSuccess={() => {
           setEnabled('full');
           setMfaType('email');
+          setRecoveryCodesLeft(null);
+          setSetupRequired(false);
           setEmailSetupOpen(false);
         }}
       />

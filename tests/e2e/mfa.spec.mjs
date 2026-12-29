@@ -42,6 +42,59 @@ test('accepts a recovery code instead of an authenticator code', async ({ page }
   await expectDashboard(page);
 });
 
+test('replaces recovery codes from the profile page', async ({ page }) => {
+  const user = seededUser('mfa@example.com');
+  await login(page, user.email);
+  await page.getByRole('button', { name: 'Use recovery code' }).click();
+  await page.locator('input[name="code"]').fill(user.recoveryCodes[1]);
+  await page.getByRole('button', { name: 'Submit Code' }).click();
+  await expectDashboard(page);
+  await page.goto('/admin/me');
+
+  await page.getByRole('button', { name: 'Generate new codes' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Use recovery code' }).click();
+  await dialog.locator('input[name="otp"]').fill(user.recoveryCodes[2]);
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+
+  await expect(dialog.getByText('Please save the following recovery codes')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+  await expect(page.getByText('8 of 8 left')).toBeVisible();
+});
+
+test('requires MFA for one role, after a grace period', async ({ browser, page }) => {
+  await login(page, 'admin@example.com');
+  await expectDashboard(page);
+  await page.goto('/admin/settings/strapi-identity');
+
+  const author = page.getByRole('group', { name: 'Author' });
+  const save = page.getByRole('button', { name: 'Save' });
+  const setRequirement = async (name) => {
+    await author.getByRole('combobox').click();
+    await page.getByRole('option', { name }).click();
+  };
+
+  await expect(save).toBeDisabled();
+  await setRequirement('Required');
+  await author.getByLabel('Grace period (days)').fill('14');
+  await save.click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.reload();
+  await expect(author.getByLabel('Grace period (days)')).toHaveValue('14');
+
+  const authorPage = await (await browser.newContext()).newPage();
+  await login(authorPage, 'author@example.com');
+  await expect(authorPage.getByText(/^You need to do this by/)).toBeVisible();
+  await authorPage.getByRole('button', { name: 'Set up later' }).click();
+  await expectDashboard(authorPage);
+  await authorPage.context().close();
+
+  await setRequirement('Use default');
+  await save.click();
+  await expect(save).toBeDisabled();
+});
+
 test('sets up an authenticator app from the profile page', async ({ page }) => {
   await login(page, 'author@example.com');
   await expectDashboard(page);
@@ -53,6 +106,12 @@ test('sets up an authenticator app from the profile page', async ({ page }) => {
   await toggle.click({ force: true });
 
   const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Password').fill('not-my-password');
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('That password is wrong. Please try again.');
+  await dialog.getByLabel('Password').fill(password);
+  await dialog.getByRole('button', { name: 'Continue' }).click();
+
   const secret = await dialog.getByText(/^[A-Z2-7]{32}$/).textContent();
   await dialog.locator('input[name="otp"]').fill(totpCode(secret));
   await dialog.getByRole('button', { name: 'Confirm' }).click();

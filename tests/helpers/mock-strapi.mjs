@@ -553,15 +553,7 @@ export const createMockStrapi = ({
     },
     service: (uid) => {
       if (uid === 'plugin::strapi-identity.config') {
-        return {
-          ...plugin.services.config,
-          getConfig: async () => mfaConfig,
-          getPublicOptions: async () => ({
-            enabled: Boolean(mfaConfig.enabled),
-            enforce: Boolean(mfaConfig.enforce),
-            email_enabled: Boolean(mfaConfig.email_enabled),
-          }),
-        };
+        return plugin.services.config;
       }
       if (uid === 'plugin::strapi-identity.secret') {
         return plugin.services.secret;
@@ -582,6 +574,9 @@ export const createMockStrapi = ({
       }
       if (uid === 'admin::encryption') {
         return encryptionService;
+      }
+      if (uid === 'admin::auth') {
+        return { validatePassword: async (password, hash) => `hashed:${password}` === hash };
       }
       throw new Error(`Unexpected service UID: ${uid}`);
     },

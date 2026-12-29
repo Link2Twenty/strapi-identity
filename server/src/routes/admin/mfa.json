@@ -54,6 +54,21 @@
     }
   },
   {
+    "method": "POST",
+    "path": "/recovery-codes",
+    "handler": "controller.regenerateRecoveryCodes",
+    "info": {
+      "apiName": "regenerateRecoveryCodes",
+      "pluginName": "strapi-identity",
+      "type": "content-api"
+    },
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": ["admin::isAuthenticatedAdmin", "is-interactive-admin"],
+      "middlewares": [{ "name": "plugin::strapi-identity.rate-limit", "config": { "max": 10 } }]
+    }
+  },
+  {
     "method": "GET",
     "path": "/status",
     "handler": "controller.checkStatus",

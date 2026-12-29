@@ -130,7 +130,7 @@ export const startPlayground = async () => {
     const enable = await request('/strapi-identity/enable', {
       method: 'POST',
       token,
-      body: { enable: true },
+      body: { enable: true, password: PASSWORD },
     });
     assert.equal(enable.res.status, 200);
     const { secret } = enable.json.data;

@@ -1,31 +1,48 @@
 import jwt from 'jsonwebtoken';
 
+import {
+  canRejectEmail,
+  dependsOnUser,
+  getEnforceSince,
+  resolvePolicy,
+} from '../utils/enforcement';
+
+import type { EnforcementConfig, Policy, RoleRule } from '../utils/enforcement';
+
 const defaultConfig = {
   email_enabled: false,
   enabled: false,
   enforce: false,
+  enforce_allow_email: true,
+  enforce_grace_days: 0,
   from_email: '',
   from_name: '',
   issuer: '',
   message: '',
   response_email: '',
+  role_rules: [] as RoleRule[],
   subject: '',
   text: '',
 };
+
+// `enforce_since` is worked out by the server, so it can be read but never updated by a request
+type Config = typeof defaultConfig & Pick<EnforcementConfig, 'enforce_since'>;
 
 /**
  * Internal function to create a complete configuration object by merging provided options with default values
  * @param options partial configuration options to override defaults
  * @returns a complete configuration object with all required fields
  */
-const _config = (
-  options: Partial<typeof defaultConfig> & Record<string, unknown>
-): typeof defaultConfig => {
-  return Object.assign({}, defaultConfig, options);
+const _config = (options: Partial<Config> & Record<string, unknown>): Config => {
+  // Fields added by an update are null until the settings are saved again, so null means "not set"
+  const saved = Object.entries(options ?? {}).filter(([, value]) => value !== null);
+
+  return Object.assign({ enforce_since: {} }, defaultConfig, Object.fromEntries(saved));
 };
 
 // Extract the keys of the default configuration to use when querying the database, ensuring we only retrieve relevant fields
 const fields = Object.keys(defaultConfig) as (keyof typeof defaultConfig)[];
+const readFields = [...fields, 'enforce_since'] as (keyof Config)[];
 
 /**
  * Service for managing the Strapi Identity plugin configuration
@@ -44,19 +61,94 @@ export const isEnabled = async () => {
 export const getConfig = async () => {
   const configDocument = strapi.documents('plugin::strapi-identity.strapi-identity-config');
 
-  return configDocument.findFirst({ fields }).then((config) => _config(config));
+  return configDocument.findFirst({ fields: readFields }).then((config) => _config(config));
 };
 
-// Returns only the non-sensitive MFA feature flags needed by any authenticated admin
-// during mandatory enrollment and profile management, without requiring settings.read.
-export const getPublicOptions = async () => {
+/**
+ * Works out which enforcement rules apply to a user, based on their roles
+ * @param userId id of the user
+ * @param config the current configuration
+ */
+export const getUserPolicy = async (userId: string, config: EnforcementConfig): Promise<Policy> => {
+  if (!dependsOnUser(config)) return resolvePolicy(config);
+
+  const user = (await strapi.db.query('admin::user').findOne({
+    where: { id: Number(userId) },
+    select: ['id', 'createdAt'],
+    populate: { roles: { select: ['code'] } },
+  })) as { createdAt?: string | Date; roles?: { code: string }[] } | null;
+
+  return resolvePolicy(
+    config,
+    user?.roles?.map(({ code }) => code),
+    user?.createdAt ? new Date(user.createdAt).getTime() : 0
+  );
+};
+
+export type SetupRequirement = {
+  /** The user has to set up MFA, or replace a method their role doesn't allow */
+  required: boolean;
+  /** Until when they can carry on without doing so, in ms, or null if they can't */
+  graceUntil: number | null;
+};
+
+/**
+ * Checks whether a user still has to do something to meet the enforcement rules.
+ * Lets database errors through, so callers fail closed.
+ * @param userId id of the user
+ * @param config the current configuration
+ * @param isEnrolled whether the user has MFA set up
+ */
+export const getSetupRequirement = async (
+  userId: string,
+  config: Config,
+  isEnrolled: boolean
+): Promise<SetupRequirement> => {
+  const isMet = { required: false, graceUntil: null };
+  if (!config.enabled) return isMet;
+
+  if (isEnrolled) {
+    if (!canRejectEmail(config)) return isMet;
+    const info = await strapi.service('plugin::strapi-identity.secret').getMFAInfo(userId);
+    if (info?.type !== 'email') return isMet;
+  }
+
+  const policy = await getUserPolicy(userId, config);
+  if (!policy.enforce || (isEnrolled && policy.allowEmail)) return isMet;
+
+  return {
+    required: true,
+    graceUntil: policy.deadline > Date.now() ? policy.deadline : null,
+  };
+};
+
+// Returns only what the signed-in user needs to know to set up MFA, without requiring settings.read.
+export const getPublicOptions = async (user: { id: number | string; password?: string | null }) => {
+  const userId = String(user.id);
   const config = await getConfig();
+  const [policy, isEnrolled] = await Promise.all([
+    getUserPolicy(userId, config),
+    isUserEnrolled(userId),
+  ]);
+  const { required, graceUntil } = await getSetupRequirement(userId, config, isEnrolled);
 
   return {
     enabled: Boolean(config.enabled),
-    enforce: Boolean(config.enforce),
-    email_enabled: Boolean(config.email_enabled),
+    enforce: policy.enforce,
+    email_enabled: Boolean(config.email_enabled) && policy.allowEmail,
+    setup_required: required,
+    grace_until: graceUntil && new Date(graceUntil).toISOString(),
+    has_password: Boolean(user.password),
   };
+};
+
+// Lists the roles that rules can be set for, without requiring permission to manage roles.
+export const getRoles = async () => {
+  const roles: { code: string; name: string; usersCount: number }[] = await strapi
+    .service('admin::role')
+    .findAllWithUsersCount({});
+
+  return roles.map(({ code, name, usersCount }) => ({ code, name, usersCount }));
 };
 
 /**
@@ -79,6 +171,36 @@ const HEADER_SAFE_FIELDS = new Set<keyof typeof defaultConfig>([
   'subject',
 ]);
 const EMAIL_FIELDS = new Set<keyof typeof defaultConfig>(['from_email', 'response_email']);
+const MAX_GRACE_DAYS = 365;
+
+const assertGraceDays = (name: string, value: unknown) => {
+  if (!Number.isInteger(value) || Number(value) < 0 || Number(value) > MAX_GRACE_DAYS) {
+    throw new InvalidConfigError(`"${name}" must be a whole number from 0 to ${MAX_GRACE_DAYS}`);
+  }
+};
+
+// Checks the shape of each rule and drops unknown properties. Whether the roles exist is checked
+// when saving.
+const sanitizeRoleRules = (input: unknown): RoleRule[] => {
+  if (!Array.isArray(input)) throw new InvalidConfigError('"role_rules" must be a list');
+
+  const rules = input.map((rule: Partial<RoleRule> | null): RoleRule => {
+    const { role, enforce, grace_days, allow_email } = rule ?? {};
+    if (typeof role !== 'string' || !role) {
+      throw new InvalidConfigError('Each role rule must have a "role"');
+    }
+    if (typeof enforce !== 'boolean' || typeof allow_email !== 'boolean') {
+      throw new InvalidConfigError('"enforce" and "allow_email" must be booleans in role rules');
+    }
+    assertGraceDays('grace_days', grace_days);
+    return { role, enforce, grace_days: Number(grace_days), allow_email };
+  });
+
+  if (new Set(rules.map(({ role }) => role)).size !== rules.length) {
+    throw new InvalidConfigError('Each role can only have one rule');
+  }
+  return rules;
+};
 
 /**
  * Keeps only known config fields from untrusted input and checks each one has the same type as its default
@@ -99,9 +221,16 @@ export const sanitizeConfig = (input: unknown): Partial<typeof defaultConfig> =>
 
     const value = (input as Record<string, unknown>)[key];
 
+    if (key === 'role_rules') {
+      data[key] = sanitizeRoleRules(value);
+      continue;
+    }
+
     if (typeof value !== typeof defaultConfig[key]) {
       throw new InvalidConfigError(`"${key}" must be a ${typeof defaultConfig[key]}`);
     }
+
+    if (key === 'enforce_grace_days') assertGraceDays(key, value);
 
     if (typeof value === 'string') {
       if (HEADER_SAFE_FIELDS.has(key) && HEADER_CONTROL_CHARS_RE.test(value)) {
@@ -128,13 +257,25 @@ export const updateConfig = async (input: unknown) => {
   const data = sanitizeConfig(input);
   const configDocument = strapi.documents('plugin::strapi-identity.strapi-identity-config');
 
+  // A rule for a role that doesn't exist would look like it works while protecting nobody
+  if (data.role_rules?.length) {
+    const known = new Set((await getRoles()).map(({ code }) => code));
+    const unknown = data.role_rules.find(({ role }) => !known.has(role));
+    if (unknown) throw new InvalidConfigError(`There is no role with the code "${unknown.role}"`);
+  }
+
   // Run the bulk MFA changes and the config update together, so a failure part way
   // through rolls everything back instead of leaving MFA half removed.
   return strapi.db.transaction(async () => {
     const existingConfig = await configDocument.findFirst();
+    const previous = _config((existingConfig ?? {}) as Partial<Config>);
+    const enforce_since = getEnforceSince(previous, { ...previous, ...data });
+    const changes = { ...data, enforce_since } as Record<string, unknown>;
 
     if (!existingConfig) {
-      return configDocument.create({ data, fields }).then((created) => _config(created));
+      return configDocument
+        .create({ data: changes, fields: readFields })
+        .then((created) => _config(created));
     }
 
     // Compare against `false` explicitly: an update that leaves `enabled` out must not wipe everyone's MFA
@@ -146,8 +287,8 @@ export const updateConfig = async (input: unknown) => {
     return configDocument
       .update({
         documentId: existingConfig.documentId,
-        data: data as Record<string, unknown>,
-        fields,
+        data: changes,
+        fields: readFields,
       })
       .then((updated) => _config(updated));
   });
