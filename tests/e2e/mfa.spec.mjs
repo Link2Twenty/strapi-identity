@@ -119,6 +119,22 @@ test('requires MFA for one role, after a grace period', async ({ browser, page }
   await expect(save).toBeDisabled();
 });
 
+test('fills the width of the settings page on a wide screen', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await login(page, 'admin@example.com');
+  await expectDashboard(page);
+  await page.goto('/admin/settings/strapi-identity');
+
+  // The panels line up with the title on the left and the save button on the right
+  const panel = page.getByRole('group', { name: 'Default' }).locator('..');
+  await expect(panel).toBeVisible();
+  const title = await page.getByRole('heading', { name: 'Strapi Identity' }).boundingBox();
+  const save = await page.getByRole('button', { name: 'Save' }).boundingBox();
+  const { x, width } = await panel.boundingBox();
+  expect(x).toBeCloseTo(title.x, 0);
+  expect(x + width).toBeCloseTo(save.x + save.width, 0);
+});
+
 test('sets up an authenticator app from the profile page', async ({ page }) => {
   await login(page, 'author@example.com');
   await expectDashboard(page);

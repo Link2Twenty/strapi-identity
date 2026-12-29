@@ -335,255 +335,253 @@ const SettingsPage = () => {
               </Button>
             }
           />
-          <Flex direction="column" gap={6}>
-            <Layouts.Content>
-              <Flex direction="column" alignItems="stretch" gap={6}>
-                <Flex
-                  direction="column"
-                  alignItems="stretch"
-                  gap={4}
-                  hasRadius
-                  background="neutral0"
-                  shadow="tableShadow"
-                  paddingTop={6}
-                  paddingBottom={6}
-                  paddingRight={7}
-                  paddingLeft={7}
-                >
-                  <Flex direction="column" alignItems="stretch" gap={1}>
-                    <Typography variant="delta" tag="h2">
-                      {formatMessage({
-                        id: getTranslation('profile.title'),
-                        defaultMessage: 'Two-Factor Authentication',
-                      })}
-                    </Typography>
-                  </Flex>
-                  <Grid.Root gap={5} tag="dl">
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root
-                        hint={formatMessage({
-                          id: getTranslation('settings.enabled_hint'),
-                          defaultMessage:
-                            'Enable or disable Two-Factor Authentication for all users.',
-                        })}
-                      >
-                        <Field.Label>
-                          {formatMessage({ id: 'global.enabled', defaultMessage: 'Enabled' })}
-                        </Field.Label>
-                        <Toggle
-                          name="enabled"
-                          checked={enabled}
-                          disabled={!canUpdate}
-                          onChange={({ target }) => setEnabled(target.checked)}
-                          offLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.off-label',
-                            defaultMessage: 'False',
-                          })}
-                          onLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.on-label',
-                            defaultMessage: 'True',
-                          })}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root
-                        hint={formatMessage({
-                          id: getTranslation('settings.issuer_hint'),
-                          defaultMessage: 'Displayed in the MFA app',
-                        })}
-                      >
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.issuer'),
-                            defaultMessage: 'Issuer Name',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="issuer"
-                          defaultValue={initialConfig?.issuer}
-                          disabled={!canUpdate}
-                          placeholder={formatMessage({
-                            id: getTranslation('settings.issuer'),
-                            defaultMessage: 'Issuer Name',
-                          })}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                  </Grid.Root>
+          <Layouts.Content>
+            <Flex direction="column" alignItems="stretch" gap={6}>
+              <Flex
+                direction="column"
+                alignItems="stretch"
+                gap={4}
+                hasRadius
+                background="neutral0"
+                shadow="tableShadow"
+                paddingTop={6}
+                paddingBottom={6}
+                paddingRight={7}
+                paddingLeft={7}
+              >
+                <Flex direction="column" alignItems="stretch" gap={1}>
+                  <Typography variant="delta" tag="h2">
+                    {formatMessage({
+                      id: getTranslation('profile.title'),
+                      defaultMessage: 'Two-Factor Authentication',
+                    })}
+                  </Typography>
                 </Flex>
-                {rules && (
-                  <EnforcementRules
-                    rules={rules}
-                    roles={roles}
-                    emailEnabled={emailEnabled}
-                    disabled={!canUpdate}
-                    onChange={setRules}
-                  />
-                )}
-                <Flex
-                  direction="column"
-                  alignItems="stretch"
-                  gap={4}
-                  hasRadius
-                  background="neutral0"
-                  shadow="tableShadow"
-                  paddingTop={6}
-                  paddingBottom={6}
-                  paddingRight={7}
-                  paddingLeft={7}
-                >
-                  <Flex direction="column" alignItems="stretch" gap={1}>
-                    <Typography variant="delta" tag="h2">
-                      {formatMessage({
-                        id: getTranslation('settings.email_title'),
-                        defaultMessage: 'Email Settings',
+                <Grid.Root gap={5} tag="dl">
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root
+                      hint={formatMessage({
+                        id: getTranslation('settings.enabled_hint'),
+                        defaultMessage:
+                          'Enable or disable Two-Factor Authentication for all users.',
                       })}
-                    </Typography>
-                  </Flex>
-                  <Grid.Root gap={5} tag="dl">
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root
-                        hint={formatMessage({
-                          id: getTranslation('settings.email_enabled_hint'),
-                          defaultMessage: 'Enable or disable Email MFA.',
+                    >
+                      <Field.Label>
+                        {formatMessage({ id: 'global.enabled', defaultMessage: 'Enabled' })}
+                      </Field.Label>
+                      <Toggle
+                        name="enabled"
+                        checked={enabled}
+                        disabled={!canUpdate}
+                        onChange={({ target }) => setEnabled(target.checked)}
+                        offLabel={formatMessage({
+                          id: 'app.components.ToggleCheckbox.off-label',
+                          defaultMessage: 'False',
                         })}
-                      >
-                        <Field.Label>
-                          {formatMessage({ id: 'global.enabled', defaultMessage: 'Enabled' })}
-                        </Field.Label>
-                        <Toggle
-                          name="email_enabled"
-                          checked={emailEnabled}
-                          disabled={!canUpdate}
-                          onChange={({ target }) => setEmailEnabled(target.checked)}
-                          offLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.off-label',
-                            defaultMessage: 'False',
-                          })}
-                          onLabel={formatMessage({
-                            id: 'app.components.ToggleCheckbox.on-label',
-                            defaultMessage: 'True',
-                          })}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                  </Grid.Root>
-                  <Grid.Root gap={5} tag="dl">
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.from_name'),
-                            defaultMessage: 'Sender name',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="from_name"
-                          defaultValue={initialConfig?.from_name || ''}
-                          disabled={!canUpdate}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.from_email'),
-                            defaultMessage: 'Sender email',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="from_email"
-                          defaultValue={initialConfig?.from_email || ''}
-                          disabled={!canUpdate}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.response_email'),
-                            defaultMessage: 'Response email',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="response_email"
-                          defaultValue={initialConfig?.response_email || ''}
-                          disabled={!canUpdate}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.subject'),
-                            defaultMessage: 'Subject',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="subject"
-                          defaultValue={initialConfig?.subject || ''}
-                          disabled={!canUpdate}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={12} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.accessibility_message'),
-                            defaultMessage: 'Accessibility Message',
-                          })}
-                        </Field.Label>
-                        <TextInput
-                          name="text"
-                          defaultValue={initialConfig?.text || ''}
-                          disabled={!canUpdate}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                    <Grid.Item col={12} xs={12} direction="column" alignItems="stretch">
-                      <Field.Root>
-                        <Field.Label>
-                          {formatMessage({
-                            id: getTranslation('settings.message'),
-                            defaultMessage: 'Message',
-                          })}
-                        </Field.Label>
-                        <Textarea
-                          name="message"
-                          defaultValue={initialConfig?.message || ''}
-                          disabled={!canUpdate}
-                          rows={15}
-                        />
-                        <Field.Hint />
-                        <Field.Error />
-                      </Field.Root>
-                    </Grid.Item>
-                  </Grid.Root>
-                </Flex>
+                        onLabel={formatMessage({
+                          id: 'app.components.ToggleCheckbox.on-label',
+                          defaultMessage: 'True',
+                        })}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root
+                      hint={formatMessage({
+                        id: getTranslation('settings.issuer_hint'),
+                        defaultMessage: 'Displayed in the MFA app',
+                      })}
+                    >
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.issuer'),
+                          defaultMessage: 'Issuer Name',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="issuer"
+                        defaultValue={initialConfig?.issuer}
+                        disabled={!canUpdate}
+                        placeholder={formatMessage({
+                          id: getTranslation('settings.issuer'),
+                          defaultMessage: 'Issuer Name',
+                        })}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                </Grid.Root>
               </Flex>
-            </Layouts.Content>
-          </Flex>
+              {rules && (
+                <EnforcementRules
+                  rules={rules}
+                  roles={roles}
+                  emailEnabled={emailEnabled}
+                  disabled={!canUpdate}
+                  onChange={setRules}
+                />
+              )}
+              <Flex
+                direction="column"
+                alignItems="stretch"
+                gap={4}
+                hasRadius
+                background="neutral0"
+                shadow="tableShadow"
+                paddingTop={6}
+                paddingBottom={6}
+                paddingRight={7}
+                paddingLeft={7}
+              >
+                <Flex direction="column" alignItems="stretch" gap={1}>
+                  <Typography variant="delta" tag="h2">
+                    {formatMessage({
+                      id: getTranslation('settings.email_title'),
+                      defaultMessage: 'Email Settings',
+                    })}
+                  </Typography>
+                </Flex>
+                <Grid.Root gap={5} tag="dl">
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root
+                      hint={formatMessage({
+                        id: getTranslation('settings.email_enabled_hint'),
+                        defaultMessage: 'Enable or disable Email MFA.',
+                      })}
+                    >
+                      <Field.Label>
+                        {formatMessage({ id: 'global.enabled', defaultMessage: 'Enabled' })}
+                      </Field.Label>
+                      <Toggle
+                        name="email_enabled"
+                        checked={emailEnabled}
+                        disabled={!canUpdate}
+                        onChange={({ target }) => setEmailEnabled(target.checked)}
+                        offLabel={formatMessage({
+                          id: 'app.components.ToggleCheckbox.off-label',
+                          defaultMessage: 'False',
+                        })}
+                        onLabel={formatMessage({
+                          id: 'app.components.ToggleCheckbox.on-label',
+                          defaultMessage: 'True',
+                        })}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                </Grid.Root>
+                <Grid.Root gap={5} tag="dl">
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.from_name'),
+                          defaultMessage: 'Sender name',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="from_name"
+                        defaultValue={initialConfig?.from_name || ''}
+                        disabled={!canUpdate}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.from_email'),
+                          defaultMessage: 'Sender email',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="from_email"
+                        defaultValue={initialConfig?.from_email || ''}
+                        disabled={!canUpdate}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.response_email'),
+                          defaultMessage: 'Response email',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="response_email"
+                        defaultValue={initialConfig?.response_email || ''}
+                        disabled={!canUpdate}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={6} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.subject'),
+                          defaultMessage: 'Subject',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="subject"
+                        defaultValue={initialConfig?.subject || ''}
+                        disabled={!canUpdate}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={12} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.accessibility_message'),
+                          defaultMessage: 'Accessibility Message',
+                        })}
+                      </Field.Label>
+                      <TextInput
+                        name="text"
+                        defaultValue={initialConfig?.text || ''}
+                        disabled={!canUpdate}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                  <Grid.Item col={12} xs={12} direction="column" alignItems="stretch">
+                    <Field.Root>
+                      <Field.Label>
+                        {formatMessage({
+                          id: getTranslation('settings.message'),
+                          defaultMessage: 'Message',
+                        })}
+                      </Field.Label>
+                      <Textarea
+                        name="message"
+                        defaultValue={initialConfig?.message || ''}
+                        disabled={!canUpdate}
+                        rows={15}
+                      />
+                      <Field.Hint />
+                      <Field.Error />
+                    </Field.Root>
+                  </Grid.Item>
+                </Grid.Root>
+              </Flex>
+            </Flex>
+          </Layouts.Content>
         </form>
       </Page.Main>
       <WarningAlert
