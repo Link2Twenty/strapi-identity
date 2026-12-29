@@ -2,7 +2,7 @@
 
 Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
 
-## Unreleased
+## 0.10.1 - 2026-12-29
 
 ### Fixed
 
