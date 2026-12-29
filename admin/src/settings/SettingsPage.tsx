@@ -480,8 +480,8 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'PopUpForm.Email.options.from.name.label',
-                            defaultMessage: 'Shipper name',
+                            id: getTranslation('settings.from_name'),
+                            defaultMessage: 'Sender name',
                           })}
                         </Field.Label>
                         <TextInput
@@ -497,8 +497,8 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'PopUpForm.Email.options.from.email.label',
-                            defaultMessage: 'Shipper email',
+                            id: getTranslation('settings.from_email'),
+                            defaultMessage: 'Sender email',
                           })}
                         </Field.Label>
                         <TextInput
@@ -514,7 +514,7 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'PopUpForm.Email.options.response_email.label',
+                            id: getTranslation('settings.response_email'),
                             defaultMessage: 'Response email',
                           })}
                         </Field.Label>
@@ -531,7 +531,7 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'PopUpForm.Email.options.object.label',
+                            id: getTranslation('settings.subject'),
                             defaultMessage: 'Subject',
                           })}
                         </Field.Label>
@@ -565,7 +565,7 @@ const SettingsPage = () => {
                       <Field.Root>
                         <Field.Label>
                           {formatMessage({
-                            id: 'PopUpForm.Email.options.message.label',
+                            id: getTranslation('settings.message'),
                             defaultMessage: 'Message',
                           })}
                         </Field.Label>
