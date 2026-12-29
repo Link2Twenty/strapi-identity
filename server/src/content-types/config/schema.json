@@ -26,6 +26,22 @@
       "type": "boolean",
       "default": false
     },
+    "enforce_grace_days": {
+      "type": "integer",
+      "default": 0,
+      "min": 0,
+      "max": 365
+    },
+    "enforce_allow_email": {
+      "type": "boolean",
+      "default": true
+    },
+    "role_rules": {
+      "type": "json"
+    },
+    "enforce_since": {
+      "type": "json"
+    },
     "issuer": {
       "type": "string",
       "required": false,

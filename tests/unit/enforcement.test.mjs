@@ -232,6 +232,8 @@ describe('Mandatory MFA enforcement', () => {
         enabled: true,
         enforce: true,
         email_enabled: true,
+        setup_required: true,
+        grace_until: null,
         has_password: true,
       },
       error: null,

@@ -62,6 +62,39 @@ test('replaces recovery codes from the profile page', async ({ page }) => {
   await expect(page.getByText('8 of 8 left')).toBeVisible();
 });
 
+test('requires MFA for one role, after a grace period', async ({ browser, page }) => {
+  await login(page, 'admin@example.com');
+  await expectDashboard(page);
+  await page.goto('/admin/settings/strapi-identity');
+
+  const author = page.getByRole('group', { name: 'Author' });
+  const save = page.getByRole('button', { name: 'Save' });
+  const setRequirement = async (name) => {
+    await author.getByRole('combobox').click();
+    await page.getByRole('option', { name }).click();
+  };
+
+  await expect(save).toBeDisabled();
+  await setRequirement('Required');
+  await author.getByLabel('Grace period (days)').fill('14');
+  await save.click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.reload();
+  await expect(author.getByLabel('Grace period (days)')).toHaveValue('14');
+
+  const authorPage = await (await browser.newContext()).newPage();
+  await login(authorPage, 'author@example.com');
+  await expect(authorPage.getByText(/^You need to do this by/)).toBeVisible();
+  await authorPage.getByRole('button', { name: 'Set up later' }).click();
+  await expectDashboard(authorPage);
+  await authorPage.context().close();
+
+  await setRequirement('Use default');
+  await save.click();
+  await expect(save).toBeDisabled();
+});
+
 test('sets up an authenticator app from the profile page', async ({ page }) => {
   await login(page, 'author@example.com');
   await expectDashboard(page);

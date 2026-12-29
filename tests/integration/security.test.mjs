@@ -6,11 +6,25 @@ import { Secret, TOTP } from 'otpauth';
 import { extractCookie, PASSWORD, startPlayground } from '../helpers/playground.mjs';
 
 const SUPER_ADMIN = 'strapi-super-admin';
+const EDITOR = 'strapi-editor';
 const AUTHOR = 'strapi-author';
+
+const rule = (role, overrides) => ({
+  role,
+  enforce: false,
+  grace_days: 0,
+  allow_email: true,
+  ...overrides,
+});
+
+const sessionId = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).sessionId;
 
 describe('Strapi Identity in the playground', () => {
   let app;
   let secretService;
+
+  const getPermissions = (token) => app.request('/admin/users/me/permissions', { token });
+  const getSettings = () => app.strapi.service('plugin::strapi-identity.config').getConfig();
 
   before(async () => {
     app = await startPlayground();
@@ -36,6 +50,9 @@ describe('Strapi Identity in the playground', () => {
     app.configure({
       enabled: true,
       enforce: true,
+      enforce_grace_days: 0,
+      enforce_allow_email: true,
+      role_rules: [],
       email_enabled: true,
       issuer: 'TestStrapi',
     })
@@ -220,6 +237,8 @@ describe('Strapi Identity in the playground', () => {
       enabled: true,
       enforce: true,
       email_enabled: true,
+      setup_required: true,
+      grace_until: null,
       has_password: true,
     });
     const status = await app.request('/strapi-identity/status', { token });
@@ -377,5 +396,115 @@ describe('Strapi Identity in the playground', () => {
     const { mfaCookie } = await app.login(user);
     assert.equal((await app.verify(mfaCookie, user.recoveryCodes[1])).res.status, 400);
     assert.equal((await app.verify(mfaCookie, newCodes[0])).res.status, 200);
+  });
+
+  it('enforces MFA only for the roles that need it', async () => {
+    const author = await app.login(await app.createUser(AUTHOR));
+    const editor = await app.login(await app.createUser(EDITOR));
+    await app.configure({ enforce: false, role_rules: [rule(AUTHOR, { enforce: true })] });
+
+    assert.equal((await getPermissions(author.token)).res.status, 403);
+    assert.equal((await getPermissions(editor.token)).res.status, 200);
+
+    // The other way around: everyone except editors
+    await app.configure({ enforce: true, role_rules: [rule(EDITOR)] });
+    assert.equal((await getPermissions(author.token)).res.status, 403);
+    assert.equal((await getPermissions(editor.token)).res.status, 200);
+  });
+
+  it('lets users carry on until their grace period ends', async () => {
+    await app.configure({
+      enforce: false,
+      role_rules: [rule(AUTHOR, { enforce: true, grace_days: 3 })],
+    });
+    const user = await app.createUser(AUTHOR);
+    const { token } = await app.login(user);
+
+    assert.equal((await getPermissions(token)).res.status, 200);
+    const { json } = await app.request('/strapi-identity/options', { token });
+    assert.equal(json.data.setup_required, true);
+    const daysLeft = (new Date(json.data.grace_until) - Date.now()) / (24 * 60 * 60 * 1000);
+    assert.ok(daysLeft > 2.9 && daysLeft <= 3, `Expected about 3 days, got ${daysLeft}`);
+
+    // Saving the same rule again must not start the grace period again
+    const { enforce_since: before } = await getSettings();
+    await app.configure({ role_rules: [rule(AUTHOR, { enforce: true, grace_days: 0 })] });
+    assert.deepEqual((await getSettings()).enforce_since, before);
+    assert.equal((await getPermissions(token)).res.status, 403);
+  });
+
+  it('makes users replace email passcodes if their role does not allow them', async () => {
+    const user = await app.createUser(AUTHOR);
+    const { token } = await app.login(user);
+    await secretService.enableEmailMFA(user.id);
+    await app.strapi
+      .service('plugin::strapi-identity.config')
+      .markSessionMfaVerified(user.id, sessionId(token));
+    assert.equal((await getPermissions(token)).res.status, 200);
+
+    await app.configure({ role_rules: [rule(AUTHOR, { enforce: true, allow_email: false })] });
+    assert.equal((await getPermissions(token)).res.status, 403);
+
+    // Someone new can't choose email either
+    const other = await app.login(await app.createUser(AUTHOR));
+    const email = await app.request('/strapi-identity/enable-email', {
+      method: 'POST',
+      token: other.token,
+      body: { password: PASSWORD },
+    });
+    assert.equal(email.res.status, 403);
+
+    // The authenticator app takes over, without MFA being off at any point
+    await app.enroll(token);
+    assert.equal((await secretService.getMFAInfo(user.id)).type, 'totp');
+    assert.equal((await getPermissions(token)).res.status, 200);
+  });
+
+  it('does not let an authenticator app replace email passcodes that are allowed', async () => {
+    const user = await app.createUser(AUTHOR);
+    const { token } = await app.login(user);
+    await secretService.enableEmailMFA(user.id);
+    await app.strapi
+      .service('plugin::strapi-identity.config')
+      .markSessionMfaVerified(user.id, sessionId(token));
+
+    const enable = await app.request('/strapi-identity/enable', {
+      method: 'POST',
+      token,
+      body: { enable: true, password: PASSWORD },
+    });
+    assert.equal(enable.res.status, 400);
+  });
+
+  it('rejects invalid enforcement rules', async () => {
+    const invalid = [
+      { role_rules: 'strapi-author' },
+      { role_rules: [rule('no-such-role', { enforce: true })] },
+      { role_rules: [rule(AUTHOR), rule(AUTHOR)] },
+      { role_rules: [rule(AUTHOR, { enforce: 'yes' })] },
+      { role_rules: [rule(AUTHOR, { grace_days: 1.5 })] },
+      { role_rules: [null] },
+      { enforce_grace_days: -1 },
+      { enforce_grace_days: 366 },
+    ];
+    for (const config of invalid) {
+      await assert.rejects(app.configure(config), { name: 'InvalidConfigError' });
+    }
+
+    // Set by the server only, because it decides when grace periods end
+    const { enforce_since: before } = await getSettings();
+    await app.configure({ enforce_since: { '*': Date.now() + 1e12 } });
+    assert.deepEqual((await getSettings()).enforce_since, before);
+  });
+
+  it('lists roles only for users who can read the settings', async () => {
+    const superAdmin = await app.createEnrolledUser(SUPER_ADMIN);
+    const author = await app.createEnrolledUser(AUTHOR);
+    const getRoles = (token) => app.request('/strapi-identity/config/roles', { token });
+
+    const { json } = await getRoles(superAdmin.token);
+    assert.ok(json.data.some(({ code, name }) => code === AUTHOR && name === 'Author'));
+    assert.deepEqual(Object.keys(json.data[0]).sort(), ['code', 'name', 'usersCount']);
+    assert.equal((await getRoles(author.token)).res.status, 403);
   });
 });

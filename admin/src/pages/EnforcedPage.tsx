@@ -22,6 +22,8 @@ export interface InjectPublicRouter extends Omit<StrapiApp['router'], 'router'> 
 
 type Options = {
   email_enabled?: boolean;
+  setup_required?: boolean;
+  grace_until?: string | null;
   has_password?: boolean;
 };
 
@@ -43,10 +45,11 @@ export const InjectEnforced = async (app: StrapiApp) => {
 };
 
 const EnforcedPage = () => {
-  const { formatMessage } = useIntl();
+  const { formatDate, formatMessage } = useIntl();
 
   const [loading, setLoading] = useState(true);
   const [options, setOptions] = useState<Options>({});
+  const [hasEmailMfa, setHasEmailMfa] = useState(false);
   const [userEmail, setUserEmail] = useState('');
 
   const [totpModalOpen, setTotpModalOpen] = useState(false);
@@ -55,26 +58,27 @@ const EnforcedPage = () => {
   const { get } = useFetchClient();
   const logout = useAuth('EnforcedPage', (auth) => auth.logout);
 
-  // On mount: redirect to /admin if MFA is already fully set up
+  // On mount: redirect to /admin if there is nothing for the user to set up
   useEffect(() => {
     const ac = new AbortController();
 
     (async () => {
       try {
         const [statusRes, optionsRes, meRes] = await Promise.all([
-          get<{ data?: { status?: string } }>('/strapi-identity/status', { signal: ac.signal }),
+          get<{ data?: { type?: string } }>('/strapi-identity/status', { signal: ac.signal }),
           get<{ data?: Options }>('/strapi-identity/options', {
             signal: ac.signal,
           }),
           get<{ data?: { email?: string } }>(`${adminPath}/users/me`, { signal: ac.signal }),
         ]);
 
-        if (statusRes.data.data?.status === 'full') {
+        if (!optionsRes.data.data?.setup_required) {
           window.location.replace(adminPath);
           return;
         }
 
-        setOptions(optionsRes.data.data ?? {});
+        setOptions(optionsRes.data.data);
+        setHasEmailMfa(statusRes.data.data?.type === 'email');
         setUserEmail(meRes.data.data?.email || '');
         setLoading(false);
       } catch (error) {
@@ -109,11 +113,21 @@ const EnforcedPage = () => {
             id: getTranslation('enforced.title'),
             defaultMessage: 'Multi-Factor Authentication Required',
           })}
-          subtitle={formatMessage({
-            id: getTranslation('enforced.subtitle'),
-            defaultMessage:
-              'Your administrator requires MFA to be configured before you can access the CMS.',
-          })}
+          subtitle={
+            options.grace_until
+              ? formatMessage(
+                  {
+                    id: getTranslation('enforced.deadline'),
+                    defaultMessage: 'You need to do this by {date}.',
+                  },
+                  { date: formatDate(options.grace_until, { dateStyle: 'long' }) }
+                )
+              : formatMessage({
+                  id: getTranslation('enforced.subtitle'),
+                  defaultMessage:
+                    'Your administrator requires MFA to be configured before you can access the CMS.',
+                })
+          }
         />
         <Layouts.Content>
           <Box
@@ -134,11 +148,22 @@ const EnforcedPage = () => {
                   })}
                 </Typography>
                 <Typography>
-                  {formatMessage({
-                    id: getTranslation('enforced.description'),
-                    defaultMessage:
-                      'To continue using the CMS, you must enable at least one Multi-Factor Authentication method. Choose an option below to get started.',
-                  })}
+                  {hasEmailMfa
+                    ? formatMessage({
+                        id: getTranslation('enforced.replace_email'),
+                        defaultMessage:
+                          "Your role doesn't allow Email OTP. Set up an authenticator app to replace it.",
+                      })
+                    : options.grace_until
+                      ? formatMessage({
+                          id: getTranslation('profile.subtitle'),
+                          defaultMessage: 'Add an additional layer of security to your account.',
+                        })
+                      : formatMessage({
+                          id: getTranslation('enforced.description'),
+                          defaultMessage:
+                            'To continue using the CMS, you must enable at least one Multi-Factor Authentication method. Choose an option below to get started.',
+                        })}
                 </Typography>
               </Flex>
 
@@ -150,11 +175,24 @@ const EnforcedPage = () => {
                   })}
                 </Button>
 
-                {options.email_enabled && (
+                {options.email_enabled && !hasEmailMfa && (
                   <Button size="L" variant="secondary" onClick={() => setEmailModalOpen(true)}>
                     {formatMessage({
                       id: getTranslation('enforced.setup_email'),
                       defaultMessage: 'Set up Email OTP',
+                    })}
+                  </Button>
+                )}
+
+                {options.grace_until && (
+                  <Button
+                    size="L"
+                    variant="tertiary"
+                    onClick={() => window.location.replace(adminPath)}
+                  >
+                    {formatMessage({
+                      id: getTranslation('enforced.skip'),
+                      defaultMessage: 'Set up later',
                     })}
                   </Button>
                 )}

@@ -159,6 +159,18 @@ const passwordConfirmed = async (
   return false;
 };
 
+// Whether the user has to swap email passcodes for an authenticator app, because of their role.
+// Setup can then replace their current method instead of asking them to turn it off first.
+const mustReplaceEmail = async (userId: string): Promise<boolean> => {
+  const configService = strapi.service('plugin::strapi-identity.config');
+  const { required } = await configService.getSetupRequirement(
+    userId,
+    await configService.getConfig(),
+    true
+  );
+  return required;
+};
+
 const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => ({
   async verifyInfo(ctx) {
     const secret = strapi.config.get<string>('admin.auth.secret');
@@ -283,7 +295,9 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
 
         const mfaConfig: { issuer: string } = await configService.getConfig();
 
-        const secret: Secret = await secretService.setupTemporarySecret(user.id);
+        const secret: Secret = await secretService.setupTemporarySecret(user.id, {
+          replaceEmail: await mustReplaceEmail(user.id),
+        });
         const totp = new TOTP({ issuer: mfaConfig.issuer || 'Strapi', label: user.email, secret });
 
         ctx.status = 200;
@@ -328,7 +342,9 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
-      const codes = await secretService.setupFullSecret(user.id, matchedStep);
+      const codes = await secretService.setupFullSecret(user.id, matchedStep, {
+        replaceEmail: await mustReplaceEmail(user.id),
+      });
       await finalizeEnrollmentSession(ctx, String(user.id));
 
       ctx.status = 200;
@@ -448,6 +464,12 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
         return;
       }
 
+      if (!(await configService.getUserPolicy(user.id, config)).allowEmail) {
+        ctx.status = 403;
+        ctx.body = { data: null, error: 'Email OTP is not allowed for your role' };
+        return;
+      }
+
       const existing = await strapi
         .documents('plugin::strapi-identity.mfa-token')
         .findFirst({ filters: { admin_user: { id: user.id }, enabled: true } });
@@ -494,6 +516,12 @@ const controller: Plugin.LoadedPlugin['controllers'][string] = ({ strapi }) => (
       if (!config.email_enabled) {
         ctx.status = 400;
         ctx.body = { data: null, error: 'Email OTP is not configured' };
+        return;
+      }
+
+      if (!(await configService.getUserPolicy(user.id, config)).allowEmail) {
+        ctx.status = 403;
+        ctx.body = { data: null, error: 'Email OTP is not allowed for your role' };
         return;
       }
 

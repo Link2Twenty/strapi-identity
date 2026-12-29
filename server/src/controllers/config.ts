@@ -46,6 +46,19 @@ const config = ({ strapi }: { strapi: Core.Strapi }): controller => ({
       ctx.body = { data: null, error: 'Server Error' };
     }
   },
+  async getRoles(ctx) {
+    try {
+      const roles = await strapi.service('plugin::strapi-identity.config').getRoles();
+
+      ctx.status = 200;
+      ctx.body = { data: roles, error: null };
+    } catch {
+      strapi.log.error('Error getting roles');
+
+      ctx.status = 500;
+      ctx.body = { data: null, error: 'Server Error' };
+    }
+  },
   async updateConfig(ctx) {
     // The service picks out and type-checks the known fields, so pass the raw body through
     const body: unknown = ctx.request.body;

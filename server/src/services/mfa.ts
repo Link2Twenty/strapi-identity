@@ -245,12 +245,25 @@ const purgePendingEnrollmentState = async (userId: string): Promise<void> => {
   }
 };
 
+type SetupOptions = {
+  /** Lets an authenticator app take over from email passcodes, without turning MFA off in between */
+  replaceEmail?: boolean;
+};
+
+const isBlockedByActiveMethod = (
+  existing: Record<string, unknown> | null,
+  { replaceEmail }: SetupOptions
+): boolean => existing?.enabled === true && !(replaceEmail && existing.type === 'email');
+
 /**
  * Sets up a temporary secret for a user during MFA setup
  * @param userId id of the user to set up MFA for
  * @return {Promise<Secret>} the generated temporary secret
  */
-export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
+export const setupTemporarySecret = async (
+  userId: string,
+  options: SetupOptions = {}
+): Promise<Secret> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
   const secret = new Secret({ size: 20 });
@@ -259,7 +272,7 @@ export const setupTemporarySecret = async (userId: string): Promise<Secret> => {
     filters: { admin_user: { id: userId }, enabled: true },
   });
 
-  if (existingToken) throw new MFAAlreadyEnabledError();
+  if (isBlockedByActiveMethod(existingToken, options)) throw new MFAAlreadyEnabledError();
 
   const existing = await tempDocument.findFirst({ filters: { admin_user: { id: userId } } });
   const encryptedSecret = encryptSecret(secret.base32);
@@ -299,7 +312,8 @@ const createRecoveryCodes = async () => {
  */
 export const setupFullSecret = async (
   userId: string,
-  matchedStep?: number | null
+  matchedStep?: number | null,
+  options: SetupOptions = {}
 ): Promise<string[]> => {
   const tokenDocument = strapi.documents('plugin::strapi-identity.mfa-token');
   const tempDocument = strapi.documents('plugin::strapi-identity.mfa-temp');
@@ -320,9 +334,7 @@ export const setupFullSecret = async (
   await strapi.db.transaction(async () => {
     const existing = await tokenDocument.findFirst({ filters: { admin_user: { id: userId } } });
 
-    if (existing?.enabled === true) {
-      throw new MFAAlreadyEnabledError();
-    }
+    if (isBlockedByActiveMethod(existing, options)) throw new MFAAlreadyEnabledError();
 
     if (existing) {
       await tokenDocument.update({

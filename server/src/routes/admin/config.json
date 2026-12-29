@@ -37,6 +37,23 @@
     }
   },
   {
+    "method": "GET",
+    "path": "/config/roles",
+    "handler": "config.getRoles",
+    "info": { "apiName": "getRoles", "pluginName": "strapi-identity", "type": "content-api" },
+    "config": {
+      "auth": { "strategies": ["admin"] },
+      "policies": [
+        "admin::isAuthenticatedAdmin",
+        "is-interactive-admin",
+        {
+          "name": "admin::hasPermissions",
+          "config": { "actions": ["plugin::strapi-identity.settings.read"] }
+        }
+      ]
+    }
+  },
+  {
     "method": "PUT",
     "path": "/config",
     "handler": "config.updateConfig",

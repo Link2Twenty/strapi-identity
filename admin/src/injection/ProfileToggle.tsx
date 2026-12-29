@@ -21,7 +21,7 @@ const LOW_RECOVERY_CODES = 3;
 const RECOVERY_CODE_COUNT = 8;
 
 const ProfileToggle = () => {
-  const { formatMessage } = useIntl();
+  const { formatDate, formatMessage } = useIntl();
 
   const [enabled, setEnabled] = useState<'full' | null>(null);
   const [mfaType, setMfaType] = useState<'totp' | 'email' | null>(null);
@@ -30,6 +30,10 @@ const ProfileToggle = () => {
   const [userEmail, setUserEmail] = useState<string>('');
   const [hasPassword, setHasPassword] = useState<boolean>(true);
   const [recoveryCodesLeft, setRecoveryCodesLeft] = useState<number | null>(null);
+
+  // Set if the user's role needs them to set up MFA, or to replace email passcodes
+  const [setupRequired, setSetupRequired] = useState<boolean>(false);
+  const [graceUntil, setGraceUntil] = useState<string | null>(null);
 
   const [disableDialogOpen, setDisableDialogOpen] = useState(false);
   const [emailSetupOpen, setEmailSetupOpen] = useState(false);
@@ -52,6 +56,7 @@ const ProfileToggle = () => {
     setEnabled('full');
     setMfaType('totp');
     setRecoveryCodesLeft(RECOVERY_CODE_COUNT);
+    setSetupRequired(false);
   };
 
   /**
@@ -152,6 +157,8 @@ const ProfileToggle = () => {
         setMfaType(statusBody.data?.type || null);
         setRecoveryCodesLeft(statusBody.data?.recovery_codes_left ?? null);
         setHasPassword(optionsBody.data?.has_password !== false);
+        setSetupRequired(!!optionsBody.data?.setup_required);
+        setGraceUntil(optionsBody.data?.grace_until || null);
 
         if (meRes.ok) {
           const meBody = await meRes.json();
@@ -171,7 +178,8 @@ const ProfileToggle = () => {
 
   const totpChecked = totpSetupOpen || (enabled !== null && mfaType === 'totp');
   const emailChecked = enabled !== null && mfaType === 'email';
-  const totpDisabled = emailChecked;
+  // An authenticator app can take over from email passcodes if the user's role doesn't allow those
+  const totpDisabled = emailChecked && !setupRequired;
   const emailDisabled = enabled !== null && mfaType === 'totp';
 
   return (
@@ -199,6 +207,17 @@ const ProfileToggle = () => {
                 defaultMessage: 'Add an additional layer of security to your account.',
               })}
             </Typography>
+            {setupRequired && graceUntil && (
+              <Typography textColor="warning700" fontWeight="semiBold">
+                {formatMessage(
+                  {
+                    id: getTranslation('enforced.deadline'),
+                    defaultMessage: 'You need to do this by {date}.',
+                  },
+                  { date: formatDate(graceUntil, { dateStyle: 'long' }) }
+                )}
+              </Typography>
+            )}
           </Flex>
           <Grid.Root tag="div" gap={5}>
             <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
@@ -238,7 +257,7 @@ const ProfileToggle = () => {
               </Field.Root>
             </Grid.Item>
 
-            {emailConfigured && (
+            {(emailConfigured || emailChecked) && (
               <Grid.Item col={6} s={12} xs={12} alignItems="stretch">
                 <Field.Root
                   width="100%"
@@ -340,6 +359,7 @@ const ProfileToggle = () => {
           setEnabled('full');
           setMfaType('email');
           setRecoveryCodesLeft(null);
+          setSetupRequired(false);
           setEmailSetupOpen(false);
         }}
       />
