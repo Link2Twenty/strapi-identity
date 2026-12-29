@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 // Components
 import EnforcementRules from './EnforcementRules';
 import WarningAlert from '../components/WarningAlert';
-import { Layouts, Page, useNotification } from '@strapi/strapi/admin';
+import { Layouts, Page, useNotification, useRBAC } from '@strapi/strapi/admin';
 import {
   Button,
   Field,
@@ -18,6 +18,7 @@ import { Check } from '@strapi/icons';
 
 // Helpers
 import { isEqual, pick } from 'lodash';
+import { PERMISSIONS } from '../permissions';
 import { getTranslation } from '../utils/getTranslation';
 import { getToken } from '../utils/tokenHelpers';
 
@@ -150,11 +151,17 @@ const fromRules = (rules: Rules, roles: Role[]) => ({
     .map(({ code }) => ({ role: code, ...rules.roles[code] })),
 });
 
-export default function SettingsPage() {
+const SettingsPage = () => {
   const formRef = useRef<HTMLFormElement>(null);
 
   const { formatMessage } = useIntl();
   const { toggleNotification } = useNotification();
+
+  // Without it, the page only shows the settings
+  const {
+    allowedActions: { canUpdate },
+    isLoading: isLoadingPermissions,
+  } = useRBAC(PERMISSIONS.update);
 
   const [showWarning, setShowWarning] = useState(false);
   const [showEmailWarning, setShowEmailWarning] = useState(false);
@@ -295,9 +302,10 @@ export default function SettingsPage() {
   }, []);
 
   const canSave =
-    formChanged || Boolean(rules && initialConfig && !isEqual(rules, toRules(initialConfig)));
+    canUpdate &&
+    (formChanged || Boolean(rules && initialConfig && !isEqual(rules, toRules(initialConfig))));
 
-  if (isLoading) {
+  if (isLoading || isLoadingPermissions) {
     return <Page.Loading />;
   }
 
@@ -365,6 +373,7 @@ export default function SettingsPage() {
                         <Toggle
                           name="enabled"
                           checked={enabled}
+                          disabled={!canUpdate}
                           onChange={({ target }) => setEnabled(target.checked)}
                           offLabel={formatMessage({
                             id: 'app.components.ToggleCheckbox.off-label',
@@ -395,6 +404,7 @@ export default function SettingsPage() {
                         <TextInput
                           name="issuer"
                           defaultValue={initialConfig?.issuer}
+                          disabled={!canUpdate}
                           placeholder={formatMessage({
                             id: getTranslation('settings.issuer'),
                             defaultMessage: 'Issuer Name',
@@ -411,6 +421,7 @@ export default function SettingsPage() {
                     rules={rules}
                     roles={roles}
                     emailEnabled={emailEnabled}
+                    disabled={!canUpdate}
                     onChange={setRules}
                   />
                 )}
@@ -448,6 +459,7 @@ export default function SettingsPage() {
                         <Toggle
                           name="email_enabled"
                           checked={emailEnabled}
+                          disabled={!canUpdate}
                           onChange={({ target }) => setEmailEnabled(target.checked)}
                           offLabel={formatMessage({
                             id: 'app.components.ToggleCheckbox.off-label',
@@ -472,7 +484,11 @@ export default function SettingsPage() {
                             defaultMessage: 'Shipper name',
                           })}
                         </Field.Label>
-                        <TextInput name="from_name" defaultValue={initialConfig?.from_name || ''} />
+                        <TextInput
+                          name="from_name"
+                          defaultValue={initialConfig?.from_name || ''}
+                          disabled={!canUpdate}
+                        />
                         <Field.Hint />
                         <Field.Error />
                       </Field.Root>
@@ -488,6 +504,7 @@ export default function SettingsPage() {
                         <TextInput
                           name="from_email"
                           defaultValue={initialConfig?.from_email || ''}
+                          disabled={!canUpdate}
                         />
                         <Field.Hint />
                         <Field.Error />
@@ -504,6 +521,7 @@ export default function SettingsPage() {
                         <TextInput
                           name="response_email"
                           defaultValue={initialConfig?.response_email || ''}
+                          disabled={!canUpdate}
                         />
                         <Field.Hint />
                         <Field.Error />
@@ -517,7 +535,11 @@ export default function SettingsPage() {
                             defaultMessage: 'Subject',
                           })}
                         </Field.Label>
-                        <TextInput name="subject" defaultValue={initialConfig?.subject || ''} />
+                        <TextInput
+                          name="subject"
+                          defaultValue={initialConfig?.subject || ''}
+                          disabled={!canUpdate}
+                        />
                         <Field.Hint />
                         <Field.Error />
                       </Field.Root>
@@ -530,7 +552,11 @@ export default function SettingsPage() {
                             defaultMessage: 'Accessibility Message',
                           })}
                         </Field.Label>
-                        <TextInput name="text" defaultValue={initialConfig?.text || ''} />
+                        <TextInput
+                          name="text"
+                          defaultValue={initialConfig?.text || ''}
+                          disabled={!canUpdate}
+                        />
                         <Field.Hint />
                         <Field.Error />
                       </Field.Root>
@@ -546,6 +572,7 @@ export default function SettingsPage() {
                         <Textarea
                           name="message"
                           defaultValue={initialConfig?.message || ''}
+                          disabled={!canUpdate}
                           rows={15}
                         />
                         <Field.Hint />
@@ -604,5 +631,14 @@ export default function SettingsPage() {
         </Typography>
       </WarningAlert>
     </>
+  );
+};
+
+// The page needs the read permission to load the settings, even for someone who can update them
+export default function ProtectedSettingsPage() {
+  return (
+    <Page.Protect permissions={PERMISSIONS.read}>
+      <SettingsPage />
+    </Page.Protect>
   );
 }

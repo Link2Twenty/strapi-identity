@@ -1,4 +1,5 @@
 import { getTranslation } from './utils/getTranslation';
+import { PERMISSIONS } from './permissions';
 import { PLUGIN_ID } from './pluginId';
 import { Initializer } from './components/Initializer';
 import { InjectVerify } from './public/VerifyPage';
@@ -30,7 +31,7 @@ const plugin: StrapiApp['appPlugins'][string] = {
       id: 'strapi-identity-settings',
       to: `/${PLUGIN_ID}`,
       Component: () => import('./settings/SettingsPage'),
-      permissions: [{ action: 'plugin::strapi-identity.settings.update' }],
+      permissions: PERMISSIONS.read,
     });
 
     // Register middlewares
@@ -50,7 +51,12 @@ const plugin: StrapiApp['appPlugins'][string] = {
       id: 'admin-reset',
       route: adminPath + '/settings/users/:id',
       selector: '#main-content form[method="put"] > :nth-child(2) > div > div:nth-child(2)',
-      permissions: [{ action: 'plugin::strapi-identity.settings.update' }],
+      // All of these are needed to see whether the user has MFA and to reset it
+      permissions: [
+        ...PERMISSIONS.read,
+        ...PERMISSIONS.update,
+        { action: 'admin::users.update', subject: null },
+      ],
       Component: () =>
         import('./injection/AdminReset') as Promise<{
           default: React.ComponentType<unknown>;

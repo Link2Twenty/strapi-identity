@@ -103,8 +103,8 @@ The **Default** rule applies to every role, unless you give a role its own rule.
 
 Go to **Settings** -> **Administration Panel** -> **Roles** to choose who can manage the plugin:
 
-- `plugin::strapi-identity.settings.read`: view the settings.
-- `plugin::strapi-identity.settings.update`: change the settings. This includes turning MFA off for everyone, so only give it to people you trust with that.
+- `plugin::strapi-identity.settings.read`: see the settings.
+- `plugin::strapi-identity.settings.update`: change the settings, which needs `settings.read` as well. This includes turning MFA off for everyone, so only give it to people you trust with that.
 
 Users don't need either permission to set up MFA on their own account. The setup screens use `GET /strapi-identity/options`, which any signed-in admin can call. It only returns what applies to them, such as whether they have to set up MFA and by when.
 
@@ -168,7 +168,7 @@ Your profile shows how many recovery codes you have left. To get a new set, choo
 
 ### Resetting MFA for someone else
 
-You need the plugin's `settings.update` permission and Strapi's permission to update users. Only a Super Admin can reset another Super Admin, and nobody can reset their own MFA this way.
+You need both of the plugin's [permissions](#permissions), and Strapi's permissions to read and update users. Only a Super Admin can reset another Super Admin, and nobody can reset their own MFA this way.
 
 1. Go to **Settings** -> **Administration Panel** -> **Users** and open the user.
 2. Under **Two-Factor Authentication**, click **Reset**.

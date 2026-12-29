@@ -60,11 +60,9 @@ Turning email passcodes off removes MFA from everyone who uses them. Until they 
 
 To let a role manage these settings, go to **Settings** > **Administration Panel** > **Roles**, open the role and find **Strapi identity** on the **Plugins** tab.
 
-| Permission | Action                                    | What it allows                                          |
-| ---------- | ----------------------------------------- | ------------------------------------------------------- |
-| **Read**   | `plugin::strapi-identity.settings.read`   | Loading the current settings.                           |
-| **Update** | `plugin::strapi-identity.settings.update` | Changing the settings, and seeing the page in the menu. |
-
-Give a role **both** permissions. The page doesn't work with only one of them.
+| Permission | Action                                    | What it allows                                      |
+| ---------- | ----------------------------------------- | --------------------------------------------------- |
+| **Read**   | `plugin::strapi-identity.settings.read`   | Seeing the settings.                                |
+| **Update** | `plugin::strapi-identity.settings.update` | Changing the settings. This needs **Read** as well. |
 
 Someone who can update the settings can also turn MFA off for everyone, so only give this to people you trust with that. Users don't need either permission to set up MFA on their own account.
