@@ -63,6 +63,36 @@ describe('Rate limits', () => {
     }
   });
 
+  it('limits each tenant separately, because they have the same user IDs', async () => {
+    let tenant;
+    const { strapi } = createMockStrapi({ getTenant: () => tenant });
+    globalThis.strapi = strapi;
+    const rl = plugin.middlewares['rate-limit']({ max: 3, intervalMs: 60_000 }, { strapi });
+    const isAllowed = async (uid, user, ip) => {
+      tenant = uid && { uid };
+      const { ctx } = createMockCtx({ method: 'POST', path: '/strapi-identity/verify' });
+      ctx.state = { user };
+      ctx.request.ip = ip;
+      let passed = false;
+      await rl(ctx, async () => {
+        passed = true;
+      });
+      return passed;
+    };
+
+    // By address, and then by user from any address
+    for (const [user, getIp, max] of [
+      [{ id: 99 }, () => '10.0.0.1', 3],
+      [undefined, () => '10.0.0.1', 3],
+      [{ id: 98 }, (i) => `10.0.1.${i}`, 6],
+    ]) {
+      for (let i = 0; i < max; i++) assert.equal(await isAllowed('acme', user, getIp(i)), true);
+      assert.equal(await isAllowed('acme', user, getIp(max)), false);
+      assert.equal(await isAllowed('globex', user, getIp(max)), true);
+      assert.equal(await isAllowed(undefined, user, getIp(max)), true);
+    }
+  });
+
   it('makes users wait before requesting another email passcode', async () => {
     const { strapi, sentEmails } = createMockStrapi();
     globalThis.strapi = strapi;

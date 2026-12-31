@@ -1,3 +1,5 @@
+import { forCurrentTenant } from './tenant';
+
 const MAX_FAILURES = 5;
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_PASSWORD_LENGTH = 1024;
@@ -28,7 +30,7 @@ export const confirmPassword = async (
   for (const [key, { resetAt }] of attempts) if (resetAt <= now) attempts.delete(key);
 
   // Counted before the check, so parallel requests can't get past the limit
-  const key = String(user.id);
+  const key = forCurrentTenant(String(user.id));
   const current = attempts.get(key) ?? { count: 0, resetAt: now + WINDOW_MS };
   if (current.count >= MAX_FAILURES) return 'locked';
   attempts.set(key, { ...current, count: current.count + 1 });
