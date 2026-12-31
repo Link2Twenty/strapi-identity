@@ -1,4 +1,5 @@
 import { MFA_COOKIE_NAME, verifyMfaCookie } from '../utils/mfa-cookie';
+import { forCurrentTenant } from '../utils/tenant';
 
 import type { Core } from '@strapi/strapi';
 
@@ -94,21 +95,14 @@ const rateLimitMiddleware = (
     }
 
     const normalizedPath = ctx.path.toLowerCase().replace(/\/+$/, '') || '/';
+    const key = forCurrentTenant(`${actorKey}:${normalizedPath}`);
     const clientIp = ctx.request?.ip || 'unknown';
     const now = Date.now();
     pruneExpired(now);
 
-    const ipRetryAfter = hitBucket(
-      `${actorKey}:${normalizedPath}:${clientIp}`,
-      max,
-      intervalMs,
-      now
-    );
+    const ipRetryAfter = hitBucket(`${key}:${clientIp}`, max, intervalMs, now);
     // Secondary per-actor cap stops distributed IP rotation from bypassing limits on one account
-    const actorRetryAfter =
-      actorKey !== 'anon'
-        ? hitBucket(`${actorKey}:${normalizedPath}`, max * 2, intervalMs, now)
-        : 0;
+    const actorRetryAfter = actorKey !== 'anon' ? hitBucket(key, max * 2, intervalMs, now) : 0;
 
     const retryAfter = Math.max(ipRetryAfter, actorRetryAfter);
     if (retryAfter > 0) {

@@ -27,6 +27,27 @@ describe('Password confirmation', () => {
     assert.equal(await enable({ id: 902, password: 'hashed:right' }, 'right'), 200);
   });
 
+  it('counts separately for each tenant, because they have the same user IDs', async () => {
+    let tenant;
+    const { strapi } = createMockStrapi({ getTenant: () => tenant });
+    globalThis.strapi = strapi;
+    const user = { id: 905, password: 'hashed:right' };
+    const guess = async (uid, password) => {
+      // There is no tenant on the hostname that tenants are managed on
+      tenant = uid && { uid };
+      return enable(user, password);
+    };
+
+    for (let i = 0; i < 4; i++) assert.equal(await guess('acme', 'wrong'), 400);
+    // Knowing the password somewhere else doesn't give more guesses here
+    assert.equal(await guess('globex', 'right'), 200);
+    assert.equal(await guess('acme', 'wrong'), 400);
+    assert.equal(await guess('acme', 'right'), 429);
+
+    assert.equal(await guess('globex', 'right'), 200);
+    assert.equal(await guess(undefined, 'right'), 200);
+  });
+
   it('rejects values that are not a password, and skips users without one', async () => {
     const { strapi } = createMockStrapi();
     globalThis.strapi = strapi;

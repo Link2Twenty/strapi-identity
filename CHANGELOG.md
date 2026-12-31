@@ -2,6 +2,12 @@
 
 Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
 
+## Unreleased
+
+### Fixed
+
+- With the [strapi-tenanted](https://github.com/Link2Twenty/strapi-tenanted) plugin, wrong passwords and other attempts are counted for each tenant. Before, someone at one tenant could lock out an admin with the same user ID at another. A correct password at one tenant also reset the count at the others.
+
 ## 0.10.1 - 2026-12-29
 
 ### Fixed

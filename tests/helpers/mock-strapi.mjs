@@ -58,6 +58,8 @@ export const createMockStrapi = ({
   omitRoutes = [],
   includeSessionManager = true,
   encryptionKey = ENCRYPTION_KEY,
+  // Returns the current tenant. Without it, the strapi-tenanted plugin is not installed
+  getTenant,
 } = {}) => {
   const middlewares = [];
   const revokedSessions = [];
@@ -577,6 +579,9 @@ export const createMockStrapi = ({
       }
       if (uid === 'admin::auth') {
         return { validatePassword: async (password, hash) => `hashed:${password}` === hash };
+      }
+      if (uid === 'plugin::strapi-tenanted.tenancy') {
+        return getTenant && { current: getTenant };
       }
       throw new Error(`Unexpected service UID: ${uid}`);
     },
