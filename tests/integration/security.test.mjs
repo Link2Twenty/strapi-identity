@@ -275,6 +275,26 @@ describe('Strapi Identity in the playground', () => {
     assert.equal(await openPanel(jwt.sign(madeUp, 'guess')), null);
   });
 
+  it('lets users with MFA sign in with a password while the plugin is turned off', async () => {
+    const user = await app.createEnrolledUser(AUTHOR);
+    const { config } = app.strapi;
+    const plugins = config.get('enabledPlugins');
+    const others = Object.entries(plugins).filter(([name]) => name !== 'strapi-identity');
+
+    config.set('enabledPlugins', Object.fromEntries(others));
+    try {
+      const login = await app.login(user);
+      assert.ok(login.token);
+      assert.equal(login.mfaCookie, undefined);
+    } finally {
+      config.set('enabledPlugins', plugins);
+    }
+
+    const login = await app.login(user);
+    assert.equal(login.token, undefined);
+    assert.ok(login.mfaCookie);
+  });
+
   it('rejects the enrollment code when it is used again', async () => {
     const user = await app.createEnrolledUser(AUTHOR);
 

@@ -7,6 +7,7 @@ Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [
 ### Fixed
 
 - People who are already signed in when MFA becomes required are sent to the setup page, also if Strapi signs its tokens with another key than `admin.auth.secret`. Before, they saw an almost empty admin panel without an explanation.
+- If the plugin is turned off for some requests while it is running, users with MFA can sign in there with their password. Before, they were asked for a code, but there was no page to enter it.
 
 ## 0.10.2 - 2026-12-31
 

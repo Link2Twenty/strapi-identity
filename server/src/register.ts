@@ -11,6 +11,7 @@ import {
   signMfaCookie,
   verifyMfaCookie,
 } from './utils/mfa-cookie';
+import { isPluginOff } from './utils/plugin-state';
 import { recordInterceptedAuthRoute, resetInterceptedAuthRoutes } from './utils/route-guard';
 
 import type { Plugin } from '@strapi/types';
@@ -209,6 +210,8 @@ const replaceLogin = (route: Core.Route, secret: string, domain: string | undefi
   route.config.middlewares = route.config.middlewares || [];
 
   route.config.middlewares.push(async (ctx, next) => {
+    if (isPluginOff()) return next();
+
     const body = (ctx.request.body ?? {}) as { deviceId?: unknown; rememberMe?: unknown };
     const deviceId =
       typeof body.deviceId === 'string' && body.deviceId ? body.deviceId : crypto.randomUUID();
@@ -276,6 +279,8 @@ const replaceSSOLogin = (route: Core.Route, secret: string, domain: string | und
   route.config.middlewares = route.config.middlewares || [];
 
   route.config.middlewares.push(async (ctx, next) => {
+    if (isPluginOff()) return next();
+
     await next();
 
     const refreshToken = extractSetCookieValue(
