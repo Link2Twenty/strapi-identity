@@ -526,7 +526,7 @@ const registerMiddlewares = (server: Core.Strapi['server']) => {
       authStrategy = resolved?.strategy;
     } else {
       const cookie = ctx.cookies.get(tokenName);
-      const resolved = cookie ? configService.resolveAdminCookie(cookie) : undefined;
+      const resolved = cookie ? await configService.resolveAdminCookie(cookie) : undefined;
       userId = resolved?.userId;
       sessionId = resolved?.sessionId;
     }

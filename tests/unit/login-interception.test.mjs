@@ -248,8 +248,9 @@ describe('Login, password reset and SSO interception', () => {
           { sessionId: 's-rs', deviceId: 'dev-rs', userId: '7', origin: 'admin', status: 'active' },
         ],
       ]),
+      signingKey: privateKey,
+      verifyingKey: publicKey,
       configOverrides: {
-        'admin.auth.options': { algorithm: 'RS256', publicKey },
         'admin.auth.cookie.path': undefined,
         'server.url': 'https://example.com/cms',
         'admin.url': '/dashboard',
@@ -260,7 +261,7 @@ describe('Login, password reset and SSO interception', () => {
     const rsToken = jwt.sign({ userId: '7', sessionId: 's-rs', type: 'access' }, privateKey, {
       algorithm: 'RS256',
     });
-    assert.deepEqual(plugin.services.config.resolveAdminCookie(rsToken), {
+    assert.deepEqual(await plugin.services.config.resolveAdminCookie(rsToken), {
       userId: '7',
       sessionId: 's-rs',
     });
@@ -270,7 +271,9 @@ describe('Login, password reset and SSO interception', () => {
     const ssoRoute = asym.ssoRoutes.find(
       (r) => r.method === 'POST' && r.path === '/connect/:provider'
     );
-    const ssoRefresh = jwt.sign({ userId: '7', sessionId: 's-rs', type: 'refresh' }, SECRET);
+    const ssoRefresh = jwt.sign({ userId: '7', sessionId: 's-rs', type: 'refresh' }, privateKey, {
+      algorithm: 'RS256',
+    });
     const ssoCb = createMockCtx({ method: 'POST', path: '/admin/connect/saml' });
     await ssoRoute.config.middlewares[0](ssoCb.ctx, async () => {
       ssoCb.ctx.cookies.set('strapi_admin_refresh', ssoRefresh, { httpOnly: true });

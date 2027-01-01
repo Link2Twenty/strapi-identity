@@ -58,6 +58,9 @@ export const createMockStrapi = ({
   omitRoutes = [],
   includeSessionManager = true,
   encryptionKey = ENCRYPTION_KEY,
+  // What Strapi signs its tokens with, and checks them with
+  signingKey = SECRET,
+  verifyingKey = signingKey,
   // Returns the current tenant. Without it, the strapi-tenanted plugin is not installed
   getTenant,
 } = {}) => {
@@ -165,20 +168,23 @@ export const createMockStrapi = ({
             };
             sessions.set(sessionId, record);
             generatedSessions.push(record);
-            const token = jwt.sign({ userId: String(userId), sessionId, type: 'refresh' }, SECRET);
+            const token = jwt.sign(
+              { userId: String(userId), sessionId, type: 'refresh' },
+              signingKey
+            );
             return { token, sessionId, absoluteExpiresAt: record.absoluteExpiresAt };
           },
           generateAccessToken: async (refreshToken) => {
-            const payload = jwt.verify(refreshToken, SECRET);
+            const payload = jwt.verify(refreshToken, verifyingKey);
             const token = jwt.sign(
               { userId: String(payload.userId), sessionId: payload.sessionId, type: 'access' },
-              SECRET
+              signingKey
             );
             return { token };
           },
           validateAccessToken: (token) => {
             try {
-              const payload = jwt.verify(token, SECRET);
+              const payload = jwt.verify(token, verifyingKey);
               if (payload && typeof payload === 'object' && payload.type === 'access') {
                 return { isValid: true, payload };
               }
@@ -189,7 +195,7 @@ export const createMockStrapi = ({
           },
           validateRefreshToken: async (token) => {
             try {
-              const payload = jwt.verify(token, SECRET);
+              const payload = jwt.verify(token, verifyingKey);
               if (!payload || typeof payload !== 'object' || payload.type !== 'refresh') {
                 return { isValid: false };
               }

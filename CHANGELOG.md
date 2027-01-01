@@ -2,6 +2,12 @@
 
 Notable changes to this plugin, newest first. Versions before 0.8.0 are in the [commit history](https://github.com/Link2Twenty/strapi-identity/commits/main).
 
+## Unreleased
+
+### Fixed
+
+- People who are already signed in when MFA becomes required are sent to the setup page, also if Strapi signs its tokens with another key than `admin.auth.secret`. Before, they saw an almost empty admin panel without an explanation.
+
 ## 0.10.2 - 2026-12-31
 
 ### Fixed

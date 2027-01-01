@@ -442,69 +442,47 @@ export const getAdminUserIdFromAccessToken = async (token: string) => {
   return resolved?.userId;
 };
 
-// Resolves the verification key and algorithm for admin JWTs, supporting both symmetric
-// (HS*) secrets and asymmetric (RS*/ES*/PS*) public keys configured in Strapi 5.
-const resolveAdminJwtVerifyConfig = (): { key: string; algorithm: jwt.Algorithm } | undefined => {
-  const legacyOptions =
-    strapi.config.get<{ algorithm?: string; publicKey?: string }>('admin.auth.options') ?? {};
-  const sessionOptions =
-    strapi.config.get<{ algorithm?: string; publicKey?: string }>('admin.auth.sessions.options') ??
-    {};
-  const merged = { ...legacyOptions, ...sessionOptions };
-  const algorithm = (merged.algorithm || 'HS256') as jwt.Algorithm;
-  const isAsymmetric =
-    algorithm.startsWith('RS') || algorithm.startsWith('ES') || algorithm.startsWith('PS');
-
-  if (isAsymmetric) {
-    if (!merged.publicKey) return undefined;
-    return { key: merged.publicKey, algorithm };
+/**
+ * Finds out whose admin access token is in the admin panel's cookie. Only used to choose where to send
+ * page navigations, never to allow an API request.
+ *
+ * Expired tokens count too, because the admin panel only replaces them once it has loaded.
+ * @param token the value of the admin token cookie
+ * @returns the user and session, or undefined if Strapi didn't make this token
+ */
+export const resolveAdminCookie = async (
+  token: string
+): Promise<{ userId: string; sessionId?: string } | undefined> => {
+  // Only the session manager knows which key Strapi signs with. It isn't always the one in the config.
+  const validation = strapi.sessionManager?.('admin').validateAccessToken(token);
+  if (validation?.isValid && validation.payload?.userId) {
+    const { userId, sessionId } = validation.payload;
+    return {
+      userId: String(userId),
+      sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+    };
   }
 
-  const secret = strapi.config.get<string | undefined>('admin.auth.secret');
-  if (!secret) return undefined;
-  return { key: secret, algorithm };
-};
-
-// Resolves the admin userId and sessionId from the admin panel's access cookie.
-// Used only for HTML navigation routing; expiry is ignored so expired cookies let the
-// admin panel perform its normal refresh flow instead of misrouting enrolled users.
-export const resolveAdminCookie = (
-  token: string
-): { userId: string; sessionId?: string } | undefined => {
-  const verifyConfig = resolveAdminJwtVerifyConfig();
-  if (!verifyConfig) return undefined;
-
-  try {
-    const decoded = jwt.verify(token, verifyConfig.key, {
-      algorithms: [verifyConfig.algorithm],
-      ignoreExpiration: true,
-    }) as {
-      userId?: string;
-      sessionId?: string;
-      type?: string;
-    };
-
-    // Only access tokens: the MFA pending token and other tokens signed with this secret don't count
-    if (decoded.type !== 'access' || !decoded.userId) return undefined;
-
-    return {
-      userId: String(decoded.userId),
-      sessionId: typeof decoded.sessionId === 'string' ? decoded.sessionId : undefined,
-    };
-  } catch {
+  // It doesn't say whether a token is expired or made up, so go by the session. Session IDs are random,
+  // so only someone who was given a token knows one. Without this check, a made-up cookie would show
+  // whether any user has MFA.
+  const decoded = jwt.decode(token) as {
+    userId?: string;
+    sessionId?: string;
+    type?: string;
+  } | null;
+  if (decoded?.type !== 'access' || !decoded.userId || typeof decoded.sessionId !== 'string') {
     return undefined;
   }
-};
 
-/**
- * Returns the admin user ID from the admin panel's token cookie. Only used to choose where to
- * send page navigations, never to allow an API request. Expiry is ignored so an expired cookie
- * does not send a user who already has MFA to the enforced page (the panel refreshes the token itself).
- * @param token the value of the admin token cookie
- * @returns the user ID, or undefined if the cookie is not an admin access token
- */
-export const getAdminUserIdFromCookie = (token: string) => {
-  return resolveAdminCookie(token)?.userId;
+  const userId = String(decoded.userId);
+  const { sessionId } = decoded;
+  const session = (await strapi.db.query('admin::session').findOne({
+    where: { sessionId, origin: 'admin' },
+    select: ['userId'],
+  })) as { userId?: string | number } | null;
+
+  return session && String(session.userId) === userId ? { userId, sessionId } : undefined;
 };
 
 const parseSessionMetadata = (raw: unknown): Record<string, unknown> => {
