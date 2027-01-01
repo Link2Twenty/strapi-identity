@@ -43,6 +43,18 @@ To run one integration test, use part of its name. This doesn't rebuild the plug
 node --test --test-name-pattern="password reset" tests/integration/security.test.mjs
 ```
 
+## Add a changeset
+
+If people who use the plugin will notice your change, run:
+
+```bash
+npx changeset
+```
+
+Choose `patch` for a fix, and `minor` for something new or something that people have to change. What you write goes into the changelog, so say what it means for them. Commit the file that it makes.
+
+Changes to only tests or docs don't need one.
+
 ## Translations
 
 The text is in `admin/src/translations`, with one file for each language. When you add a key, add it to all of them.
@@ -70,6 +82,8 @@ The site is published when a change to `website` reaches `main`.
 
 ## Releasing
 
-1. Move the changes under **Unreleased** in `CHANGELOG.md` to a new version, and commit.
-2. Run `npm version <patch|minor|major>`. It runs `npm run check` first, then pushes the commit and tag.
-3. Run `npm publish`. It makes a new build before publishing.
+This is for whoever maintains the plugin. [Changesets](https://changesets.dev) does most of it, in `.github/workflows/release.yml`:
+
+1. When a pull request with a changeset is merged, it opens a pull request called **release the next version**, with the new version and the changelog. Each changeset that is merged after that is added to it.
+2. Check that the tests of the last commit on `main` have passed. GitHub doesn't run them on this pull request.
+3. Merge it. That publishes the version to npm, and makes the tag and the GitHub release.

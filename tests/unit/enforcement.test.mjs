@@ -349,6 +349,36 @@ describe('Mandatory MFA enforcement', () => {
     assert.deepEqual(revokedSessions, [{ userId: '5', sessionId: 'sess-unverified' }]);
   });
 
+  it('sends signed-in users to the setup page, and tells nobody else who has MFA', async () => {
+    const signingKey = 'not-the-one-in-the-config';
+    const session = (userId, sessionId) => [sessionId, { userId, sessionId, origin: 'admin' }];
+    const { strapi, middlewares } = createMockStrapi({
+      signingKey,
+      sessions: new Map([session('55', 'sess-55'), session('66', 'sess-66')]),
+    });
+    globalThis.strapi = strapi;
+    plugin.register({ strapi });
+
+    const openPage = async (payload, key, options) => {
+      const token = jwt.sign({ type: 'access', ...payload }, key, options);
+      const page = createMockCtx({ requestCookies: { my_admin_jwt: token } });
+      page.ctx.accepts = () => true;
+      await middlewares[1](page.ctx, async () => {});
+      return page.getRedirectedTo();
+    };
+    const own = { userId: '55', sessionId: 'sess-55' };
+    const setupPage = '/admin/strapi-identity/enforced';
+
+    assert.equal(await openPage(own, signingKey), setupPage);
+    assert.equal(await openPage(own, signingKey, { expiresIn: -60 }), setupPage, 'expired');
+
+    // Made up by someone who knows a user ID, or who has a session of their own
+    assert.equal(await openPage({ userId: '55' }, 'guess'), null);
+    assert.equal(await openPage({ userId: '55', sessionId: 'guess' }, 'guess'), null);
+    assert.equal(await openPage({ userId: '55', sessionId: 'sess-66' }, 'guess'), null);
+    assert.equal(await openPage({ ...own, type: 'refresh' }, signingKey), null);
+  });
+
   it('fails closed when the enrollment lookup errors', async () => {
     // 1. Fail-closed 503 when isUserEnrolled throws (even under enforce=false)
     const failing = createMockStrapi({

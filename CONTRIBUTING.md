@@ -62,6 +62,18 @@ node --test --test-name-pattern="password reset" tests/integration/security.test
 
 The browser tests are not part of `npm run check`, but they do run on every pull request. If Chromium doesn't start on Linux, install the system libraries it needs with `sudo npx playwright install-deps chromium`.
 
+## Add a changeset
+
+If people who use the plugin will notice your change, run:
+
+```bash
+npx changeset
+```
+
+Choose `patch` for a fix, and `minor` for something new or something that people have to change. What you write goes into the changelog, so say what it means for them. Commit the file that it makes.
+
+Changes to only tests or docs don't need one.
+
 ## Translations
 
 Text lives in `admin/src/translations`. When you add a key, add it to every locale. If you can't translate it, add it to `en.json` only and list it under `UNTRANSLATED` in `tests/unit/translations.test.mjs`.
@@ -76,6 +88,8 @@ If you change how a screen looks, run `npm run website:screenshots` to take the 
 
 ## Releasing
 
-1. Move the changes under **Unreleased** in `CHANGELOG.md` to a new version, and commit.
-2. Run `npm version <patch|minor|major>`. It runs `npm run check` first, then pushes the commit and tag.
-3. Run `npm publish`. It makes a new build before publishing.
+This is for whoever maintains the plugin. [Changesets](https://changesets.dev) does most of it, in `.github/workflows/release.yml`:
+
+1. When a pull request with a changeset is merged, it opens a pull request called **release the next version**, with the new version and the changelog. Each changeset that is merged after that is added to it.
+2. Check that the tests of the last commit on `main` have passed. GitHub doesn't run them on this pull request.
+3. Merge it. That publishes the version to npm, and makes the tag and the GitHub release.

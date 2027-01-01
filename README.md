@@ -181,7 +181,7 @@ If your only Super Admin is locked out, someone with access to the server can re
 
 1. Back up the database.
 2. Stop Strapi, because the console uses the same port.
-3. Run `npm run strapi console` in your project, and wait for the prompt.
+3. Run `npm run strapi console` in your project, and wait for the prompt. If your project has several databases, such as one for each site or customer, open the console for the one that the user is in. The documentation of whatever adds them says how.
 4. Run this with the user's email address:
 
    ```js

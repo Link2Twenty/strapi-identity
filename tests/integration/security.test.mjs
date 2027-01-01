@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { after, before, beforeEach, describe, it } from 'node:test';
+import jwt from 'jsonwebtoken';
 import { Secret, TOTP } from 'otpauth';
 
 import { extractCookie, PASSWORD, startPlayground } from '../helpers/playground.mjs';
@@ -250,6 +251,48 @@ describe('Strapi Identity in the playground', () => {
     // Authors still can't read the full config, because that needs the settings.read permission
     const configAfter = await app.request('/strapi-identity/config', { token });
     assert.equal(configAfter.res.status, 403);
+  });
+
+  it('sends users who are already signed in to the setup page', async () => {
+    await app.configure({ enforce: false });
+    const { token } = await app.login(await app.createUser(AUTHOR));
+    const openPanel = async (value) => {
+      const { res } = await app.request('/admin/', { cookie: `jwtToken=${value}` });
+      return res.headers.get('location');
+    };
+    assert.equal(await openPanel(token), null);
+
+    await app.configure({ enforce: true });
+    const setupPage = '/admin/strapi-identity/enforced';
+    assert.equal(await openPanel(token), setupPage);
+
+    // The admin panel only replaces an expired token after the page has loaded
+    const { userId, sessionId, type } = jwt.decode(token);
+    const payload = { userId, sessionId, type };
+    const secret = app.strapi.config.get('admin.auth.secret');
+    assert.equal(await openPanel(jwt.sign(payload, secret, { expiresIn: -60 })), setupPage);
+    const madeUp = { ...payload, sessionId: 'made-up' };
+    assert.equal(await openPanel(jwt.sign(madeUp, 'guess')), null);
+  });
+
+  it('lets users with MFA sign in with a password while the plugin is turned off', async () => {
+    const user = await app.createEnrolledUser(AUTHOR);
+    const { config } = app.strapi;
+    const plugins = config.get('enabledPlugins');
+    const others = Object.entries(plugins).filter(([name]) => name !== 'strapi-identity');
+
+    config.set('enabledPlugins', Object.fromEntries(others));
+    try {
+      const login = await app.login(user);
+      assert.ok(login.token);
+      assert.equal(login.mfaCookie, undefined);
+    } finally {
+      config.set('enabledPlugins', plugins);
+    }
+
+    const login = await app.login(user);
+    assert.equal(login.token, undefined);
+    assert.ok(login.mfaCookie);
   });
 
   it('rejects the enrollment code when it is used again', async () => {
